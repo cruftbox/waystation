@@ -58,9 +58,44 @@ Found while building (2026-11-14):
 5. **One end-to-end chat slice.** Open a known space, renew credentials, run the verified sync loop, render messages with output escaping, post one message type into the user's own repo.
 6. **Owner tools.** Create a space, add and remove members by handle, with tests of the removal behavior described in Known facts.
 7. **Before outside testers.** Request-size limits, text validation, rate limits and resource quotas, and a notice on the sign-in page that the sandbox is shared and Spaces content is not end-to-end encrypted. No outside account signs in before this step is done.
-8. **Beta revalidation.** After 2026-12-01, recheck discovery, OAuth, method names, credentials, sync, removal and lexicons before treating the alpha code as reusable.
+8. **Beta revalidation.** After 2026-12-01, recheck discovery, OAuth, method names, credentials, sync, removal and lexicons before treating the alpha code as reusable. Expected changes are listed under "Beta revalidation" below.
 
 Out of scope until beta: broader UI work, deployment polish, and abstractions around alpha APIs.
+
+## Beta revalidation (researched 2026-11-25)
+
+Compiled from public sources before the beta: the atproto blog ("Getting Ready for the Spaces Public Beta", 2026-11-13; "Devex goals for spaces", 2026-10-14), the Atmosphere forum threads "Atproto spaces alpha updates" (to 2026-11-25) and "Prepping Atmosphere Groups spec for beta release" (2026-11-21 to 11-25), and reiver.link/atproto/space (third party, describing proposal 0016 and the unmerged lexicon PR #5187 as of 2026-11-20). Recheck everything here against the official docs and SDK published on 2026-12-01.
+
+Already current: the code is on the 2026-11-12 alpha build, which has the `com.atproto.space.*` namespace, `authorizeSpaceSync` with the delegation token in the body, HTTP Message Signatures, the `#atproto_kem` key, `com.atproto.memberspace.putMembers` / `removeMembers` / `listMembers`, and `repoRemoved` in `listWriters`. Nothing published so far renames these.
+
+Likely required:
+
+1. **Space URI format.** The forum post of 2026-11-25 says the beta rejects `at://<did>/space/<type>/<skey>` and uses `at:space/...`. Affects `parseSpaceUri` (`src/spaces.js`), invite links (`src/server.js`, `public/app.js`), the space directory in SQLite, and tests. The exact grammar is not published. If record URIs inside a space change too, the reaction lexicon's `subject` and `messageUri` change with them (inference).
+2. **Dependencies.** Nine packages are pinned to `0.0.0-spaces-alpha-20261112204144`. Beta package names may differ: the draft docs (atproto-website PR #823) use `@bsky/space-sync`, which a reviewer says is about to be renamed; `@atproto/lex-space` is described as the stable layer.
+3. **Leaving the sandbox.** Users will be on their real PDSes, and spaces on the alpha sandbox do not carry over. The lexicon declaration must be republished from a real account with `scripts/publish-lexicons.mjs` and the `_lexicon.waystation.cruftmanor.com` TXT record pointed at it, or OAuth fails.
+4. **Real accounts.** Beta users are outside testers in practice: recheck the plan step 7 limits, and replace the sandbox wording on the sign-in page, `/privacy` and the README.
+
+Possibly required (unverified):
+
+5. **OAuth scope syntax.** `src/oauth.js` uses `collection=`. Reiver shows `action=read|create|update|delete` and no `collection=`. If so, the member scope and the scope check in `src/oauth.js` change.
+6. **Blob upload.** Waystation uploads with `com.atproto.repo.uploadBlob` and reads with `com.atproto.space.getBlob`. Reiver's endpoint list has no space-specific upload; unclear whether that is an omission.
+7. **Account status.** Reiver says a syncer must follow `com.atproto.sync.subscribeRepos` for `#account` events, since takedowns and deactivations are not delivered through space sync. Waystation does not, so it would keep showing a taken-down account's messages.
+
+Optional, enabled by the beta:
+
+8. **Notifications instead of polling.** Register for `notifySpaceUpdate` / `confirmRegistration` in `authorizeSpaceSync`. Needs a public XRPC endpoint on Waystation; `listWriters` still catches up missed notifications.
+9. **Client attestation** in `authorizeSpaceSync`, with its key in the client metadata. Optional per reiver.
+10. **SDK for the credential flow.** `lex-space` handles the delegation token, credential and signatures, which would replace most of the auth code in `SpaceView`, once the SDK is stable.
+
+Ideas aligned with the community discussion (inference; some depend on the Atmosphere Groups lexicons, at tangled.org/opensocial.group/proposal, not yet read):
+
+- **Group-owned spaces.** Atmosphere Groups (community spec, Atmosphere Coop, targeted for 2026-12-01) has group accounts with admin and member roles as records. A group could be a space's authority, giving co-hosts and a rule against removing the last admin. Waystation has one owner per space today.
+- **Member discovery.** Per reiver, beta `listSpaces` returns spaces the user "has records in, or is the space authority of", the same gap seen on the sandbox. Waystation's directory stays necessary unless the Groups discovery mechanism covers it.
+- **Public-read rooms.** memberspace policies have `publicRead`, and public spaces issue credentials without a delegation token: a read-only spectator view, such as a campaign log. Waystation creates spaces with `publicRead: false`.
+- **Restricting writing apps.** The memberspace policy has `allowedApps`, which could limit writes to Waystation and the Clockwork bot.
+- **managedspace.** Access decided by an app through `com.atproto.managedspace.checkAccess` instead of a member list. Waystation or Clockwork could be that app. Least understood of these.
+
+No shared chat or message lexicon appeared in any source; Waystation's own message and reaction lexicons remain the only known option.
 
 ## Progress (2026-11-14)
 
