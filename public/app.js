@@ -59,6 +59,9 @@ function shortTime(iso) {
 function showSignedOut() {
   me = null
   stopPolling()
+  $('group-rooms').replaceChildren()
+  $('group-status').textContent = ''
+  $('group-did').value = ''
   $('signed-in').hidden = true
   $('who').hidden = true
   $('signed-out').hidden = false
@@ -70,6 +73,7 @@ $('login-form').addEventListener('submit', (ev) => {
   if (!handle) return
   const p = new URLSearchParams({ handle })
   if ($('owner').checked) p.set('owner', '1')
+  if ($('groups-access').checked) p.set('groups', '1')
   // A plain navigation, so the redirect to the sign-in server is allowed.
   window.location.href = `/oauth/login?${p}`
 })
@@ -83,6 +87,8 @@ async function showSignedIn() {
   $('who-handle').textContent = me.handle
   $('create-form').hidden = !me.host
   $('host-hint').hidden = me.host
+  $('group-form').hidden = !me.canReadGroups
+  $('group-hint').hidden = me.canReadGroups
   await loadSpaces()
 }
 
@@ -116,6 +122,48 @@ async function loadSpaces() {
   if (!data.opened.length) opened.append(el('li', 'None', 'small'))
   return data
 }
+
+$('group-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault()
+  const viewer = me
+  const did = $('group-did').value.trim()
+  const status = $('group-status')
+  const rooms = $('group-rooms')
+  const submit = ev.currentTarget.querySelector('button')
+  submit.disabled = true
+  rooms.replaceChildren()
+  status.textContent = 'Opening group…'
+  try {
+    const group = await api(`/api/group?${new URLSearchParams({ did })}`)
+    if (me !== viewer) return
+    const membership = {
+      confirmed: 'Membership confirmed',
+      unconfirmed: 'Membership awaiting confirmation',
+      'not-listed': 'Membership not listed',
+      unknown: 'Membership information unavailable',
+    }
+    status.textContent = [
+      group.name,
+      membership[group.membership],
+      group.roles.length ? `Roles: ${group.roles.join(', ')}` : '',
+      group.rooms.length ? '' : 'No accessible Waystation rooms found',
+      group.limited ? 'Some rooms could not be checked' : '',
+    ].filter(Boolean).join(' · ')
+    rooms.replaceChildren(...group.rooms.map((room) => {
+      const item = el('li')
+      const button = el('button', room.name, 'space')
+      button.type = 'button'
+      button.dataset.uri = room.uri
+      button.addEventListener('click', () => openInvite(room.uri, room.name))
+      item.append(button)
+      return item
+    }))
+  } catch (err) {
+    if (me === viewer) status.textContent = err.message
+  } finally {
+    submit.disabled = false
+  }
+})
 
 $('create-form').addEventListener('submit', async (ev) => {
   ev.preventDefault()

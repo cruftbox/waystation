@@ -12,14 +12,28 @@ import { FILE_TYPES } from './files.js'
 // add and remove members). Members request only chat; hosts request both.
 // The client metadata declares both, since a request must be a subset.
 // Both also request upload permission for the attachment types.
-export function scopes() {
+const groupReads = ['org.atgrp.meta', 'org.atgrp.members']
+  .map((type) => `space:${type}?authority=*&skey=self&action=read`)
+
+export function scopes({ groups = false } = {}) {
   const chat = `space:${config.spaceType}?authority=*&collection=${config.messageCollection}&collection=${config.reactionCollection}`
   const manage = `space:${config.spaceType}?authority=*&manage=create&manage=update`
   const upload = `blob?${[...FILE_TYPES].sort().map((t) => `accept=${t}`).join('&')}`
-  return {
-    member: `atproto ${chat} ${upload}`,
-    owner: `atproto ${chat} ${upload} ${manage}`,
-  }
+  const member = ['atproto', chat, upload, ...(groups ? groupReads : [])].join(' ')
+  return { member, owner: `${member} ${manage}` }
+}
+
+export function canReadGroups(granted) {
+  const tokens = String(granted ?? '').split(/\s+/)
+  return groupReads.every((scope) => {
+    const [resource, query] = scope.split('?')
+    return tokens.some((token) => {
+      const [name, params] = token.split('?')
+      if (name !== resource) return false
+      const actual = new URLSearchParams(params)
+      return [...new URLSearchParams(query)].every(([key, value]) => actual.getAll(key).includes(value))
+    })
+  })
 }
 
 // Whether a granted scope string includes upload permission for every
@@ -40,7 +54,7 @@ export function canReact(granted) {
 export const callbackPath = '/oauth/callback'
 
 export function clientMetadata() {
-  const { owner } = scopes()
+  const { owner } = scopes({ groups: true })
   if (isLoopback) {
     // Development only: the authorization server accepts loopback clients
     // without hosted metadata.

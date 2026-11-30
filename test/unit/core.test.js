@@ -308,7 +308,8 @@ test('scopes request upload permission and canUpload reads it', () => {
 // ---------- reactions ----------
 
 const { reactionFromRecord, paletteEmoji, REACTION_EMOJI } = await import('../../src/spaces.js')
-const { canReact } = await import('../../src/oauth.js')
+const { canReact, canReadGroups } = await import('../../src/oauth.js')
+const { readGroup } = await import('../../src/groups.js')
 const MSG = (rkey) => `${SPACE}/${OWNER}/com.example.waystation.message/${rkey}`
 
 test('palette has 16 emoji and matches with or without the variation selector', () => {
@@ -356,4 +357,50 @@ test('member scope includes the reaction collection and canReact reads it', () =
   const { member } = scopes()
   assert.equal(canReact(member), true)
   assert.equal(canReact('atproto space:com.example.waystation.space?authority=*&collection=com.example.waystation.message'), false)
+})
+
+test('group read scopes are opt-in and do not grant group writes', () => {
+  assert.equal(canReadGroups(scopes().member), false)
+  const { member } = scopes({ groups: true })
+  assert.equal(canReadGroups(member), true)
+  assert.equal(canReadGroups(member.replace('skey=self&action=read', 'skey=self&action=read_self')), false)
+  assert.doesNotMatch(member, /org\.atgrp\.[^ ]*action=(?:create|update|delete)/)
+})
+
+test('group discovery filters foreign, incompatible, duplicate, and denied rooms', async () => {
+  const available = SPACE
+  const hidden = SPACE.replace(/\/[^/]+$/, '/private')
+  const wrongAuthority = SPACE.replace(OWNER, OTHER)
+  const wrongModality = SPACE.replace('com.example.waystation.space', 'com.example.calendar.event')
+  const verified = [available, hidden, wrongAuthority, wrongModality, available].map((space) => ({
+    collection: 'org.atgrp.space', record: { $type: 'org.atgrp.space', space },
+  }))
+  verified.push({
+    collection: 'org.atgrp.membership', rkey: OTHER,
+    record: { $type: 'org.atgrp.membership', roles: ['member', '..'] },
+  })
+  const probes = []
+  const group = await readGroup({ did: OTHER }, OWNER, (space) => ({
+    reader: {
+      async getRecord(collection, rkey, { repo }) {
+        assert.equal(rkey, 'self')
+        assert.equal(repo, collection === 'org.atgrp.about' ? OWNER : OTHER)
+        return { body: { value: { $type: collection, displayName: 'Test group' } } }
+      },
+      async pullRepo({ repo }) {
+        assert.equal(space.spaceType, 'org.atgrp.members')
+        assert.equal(repo, OWNER)
+        return { type: 'snapshot', records: verified }
+      },
+    },
+    async credential() {
+      probes.push(space.uri)
+      if (space.uri === hidden) throw Object.assign(new Error(), { error: 'SpaceNotFound' })
+    },
+  }))
+  assert.deepEqual(probes, [available, hidden])
+  assert.equal(group.name, 'Test group')
+  assert.equal(group.membership, 'confirmed')
+  assert.deepEqual(group.roles, ['member'])
+  assert.deepEqual(group.rooms.map(({ uri }) => uri), [available])
 })

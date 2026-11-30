@@ -7,7 +7,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { config, isLoopback } from './config.js'
 import { openDb, makeCipher, purgeExpired } from './db.js'
-import { makeOAuthClient, clientMetadata, scopes, callbackPath, canUpload, canReact } from './oauth.js'
+import { makeOAuthClient, clientMetadata, scopes, callbackPath, canUpload, canReact, canReadGroups } from './oauth.js'
+import { readGroup } from './groups.js'
 import { resolveHandle, displayHandle, isDid, sweepCaches } from './identity.js'
 import {
   SpaceView, XrpcError, parseSpaceUri, postMessage, uploadBlob, addReaction, deleteReaction, paletteEmoji, REACTION_EMOJI, createSpace, listMembers, addMember, removeMember,
@@ -409,10 +410,11 @@ async function route(req, res) {
     const handle = String(url.searchParams.get('handle') ?? '').trim().replace(/^@/, '')
     if (!handle || handle.length > 253) return redirect(res, '/?error=' + encodeURIComponent('Enter your handle.'))
     const wantOwner = url.searchParams.get('owner') === '1'
+    const requested = scopes({ groups: url.searchParams.get('groups') === '1' })
     const nonce = token()
     try {
       const authUrl = await oauth.authorize(handle, {
-        scope: wantOwner ? scopes().owner : scopes().member,
+        scope: wantOwner ? requested.owner : requested.member,
         state: nonce,
       })
       res.setHeader('Set-Cookie', cookie('waystation_login', nonce, { maxAge: 900, path: '/oauth' }))
@@ -474,6 +476,7 @@ async function route(req, res) {
       maxMessageLength: config.maxMessageLength,
       canUpload: canUpload(scope),
       canReact: canReact(scope),
+      canReadGroups: canReadGroups(scope),
       reactions: REACTION_EMOJI,
       maxImageBytes: config.maxImageBytes,
       maxPdfBytes: config.maxPdfBytes,
@@ -494,6 +497,16 @@ async function route(req, res) {
     }
     res.setHeader('Set-Cookie', cookie('waystation_sid', '', { maxAge: 0 }))
     return send(res, 200, { ok: true })
+  }
+
+  if (method === 'GET' && path === '/api/group') {
+    limiter.hit(`group:${session.did}`, 6)
+    const did = url.searchParams.get('did')
+    if (!isDid(did)) throw new HttpError(400, 'BadGroupDid', 'Enter a valid group DID.')
+    if (!canReadGroups(await grantedScope(session))) {
+      throw new HttpError(403, 'NeedGroupsSignIn', 'Sign in again with Atmosphere Groups access selected.')
+    }
+    return send(res, 200, await readGroup(session, did))
   }
 
   if (method === 'GET' && path === '/api/spaces') {

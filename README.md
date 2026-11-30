@@ -11,6 +11,8 @@ A lightweight chat client for atproto Spaces. People sign in with their atproto 
 
 Status: beta development. Live beta validation is pending. See [SCOPE.md](SCOPE.md) for project history and [DEPLOY.md](DEPLOY.md) for the server setup.
 
+To browse a known Atmosphere Group, select Groups access at sign-in and enter its DID in the sidebar. Only accessible rooms using Waystation's configured space type are listed. Open a listed room to chat using your personal account.
+
 ## How it works
 
 The browser talks only to the Waystation server. The server keeps each user's OAuth session (encrypted at rest, with the key on the same server) and makes the Spaces calls for them. The operator of a Waystation server can therefore read any space its signed-in users belong to; `/privacy` says so to users.
