@@ -5,19 +5,11 @@
 //    listWriters, listRepoOps), signed with a per-view keypair.
 //
 // SpaceView holds one user's read state for one space: a credential, the
-// listWriters cursor, per-repo revisions and the messages seen. It follows
-// the sync loop verified on the alpha sandbox (soak test, 2026-11-13).
+// listWriters cursor, verified repo heads and CIDs, and recent messages.
 
 import { P256Keypair } from '@atproto/crypto'
 import { AtUri, SpaceRef, isSpaceRefString, isSpaceAtUriString } from '@atproto/syntax'
-import {
-  COMMIT_MAC_PROFILE,
-  createSpaceSigHeaders,
-  encapsulate,
-  formatMacRequest,
-  parseSpaceToken,
-  verifyCommitMac,
-} from '@atproto/space'
+import { SpaceCredential, SpaceReader } from '@atproto/lex-space'
 import { config } from './config.js'
 import { pdsFor, resolveDid, forgetDid } from './identity.js'
 import { safeFetch, checkUrl, MAX_RESPONSE_BYTES } from './net.js'
@@ -26,6 +18,7 @@ import { attachmentFromRecord } from './files.js'
 const TIMEOUT_MS = 15000
 const MAX_WRITERS = 200
 const READ_CONCURRENCY = 4
+const MAX_TRACKED_RECORDS = 10000
 const FUTURE_SLACK_MS = 5 * 60 * 1000
 
 export class XrpcError extends Error {
@@ -176,13 +169,39 @@ export function compareMessages(a, b) {
 // ---------- SpaceView ----------
 
 export class SpaceView {
-  constructor({ session, space }) {
+  constructor({ session, space, reader }) {
     this.session = session
     this.space = space // parsed
-    this.cred = null // { token, keypair, exp }
+    this.cred = null
+    this.credentialPending = null
     this.cursor = undefined
     this.writers = new Set()
-    this.since = new Map() // repo -> rev
+    this.repos = new Map() // repo -> verified head and CID index
+    this.trackedRecords = 0
+    this.reader = reader ?? new SpaceReader(
+      { spaceType: space.spaceType, collections: [] },
+      SpaceRef.parse(space.uri),
+      {
+        credentialProvider: (_ref, { renew } = {}) => this.credential(renew),
+        didResolver: {
+          async resolve(did, { noCache } = {}) {
+            if (noCache) forgetDid(did)
+            return (await resolveDid(did)).raw
+          },
+        },
+        async fetch(input, init) {
+          const request = new Request(input, init)
+          const res = await safeFetch(request.url, {
+            method: request.method,
+            headers: Object.fromEntries(request.headers),
+            signal: request.signal,
+            binary: true,
+          })
+          const body = [204, 205, 304].includes(res.status) ? null : res.buffer
+          return new Response(body, { status: res.status, headers: res.headers })
+        },
+      },
+    )
     this.messages = new Map() // `${repo}/${rkey}` -> message
     this.reactions = new Map() // `${repo}/${rkey}` -> { author, rkey, subject, emoji, seq }
     this.version = 0
@@ -195,8 +214,16 @@ export class SpaceView {
     this.tooManyWriters = false
   }
 
-  async credential() {
-    if (this.cred && this.cred.exp - 60 > Date.now() / 1000) return this.cred
+  async credential(renew = false) {
+    if (!renew && this.cred && !this.cred.needsRenewal) return this.cred
+    if (!this.credentialPending) {
+      this.cred = null
+      this.credentialPending = this.mintCredential().finally(() => { this.credentialPending = null })
+    }
+    return this.credentialPending
+  }
+
+  async mintCredential() {
     const dt = await asUser(this.session, 'com.atproto.space.getDelegationToken', {
       query: { space: this.space.uri },
     })
@@ -205,19 +232,14 @@ export class SpaceView {
     const { body } = await hostCall(host, 'com.atproto.space.authorizeSpaceSync', {
       body: { space: this.space.uri, credentialKey: keypair.did(), delegationToken: dt.token },
     })
-    const { exp } = parseSpaceToken('credential', body.credential).payload
-    this.cred = { token: body.credential, keypair, exp, issuedAt: Date.now() }
+    this.cred = SpaceCredential.parse(body.credential, keypair, { spaceRev: body.spaceRev })
+    this.cred.issuedAt = Date.now()
     return this.cred
   }
 
   async signed(audience) {
     const c = await this.credential()
-    const { headers } = await createSpaceSigHeaders({
-      authorization: `Atproto-Space-Credential ${c.token}`,
-      audience,
-      keypair: c.keypair,
-    })
-    return headers
+    return c.headers(audience)
   }
 
   // Page through listWriters from the cursor. Returns repos with new writes.
@@ -236,10 +258,10 @@ export class SpaceView {
         if (String(w.$type ?? '').endsWith('repoRemoved')) {
           // Removal is enforced here: stop reading the repo and hide its
           // messages. The PDS would still serve them.
-          if (this.writers.delete(did) || this.since.has(did)) this.dropRepo(did)
+          if (this.writers.delete(did) || this.repos.has(did)) this.dropRepo(did)
           // If the viewer was removed, drop the credential so the next call
           // has to re-authorize (and fails).
-          if (did === this.session.did) this.cred = null
+          if (did === this.session.did) await this.reader.authorize({ renew: true })
           continue
         }
         if (!this.writers.has(did) && this.writers.size >= MAX_WRITERS) {
@@ -256,7 +278,8 @@ export class SpaceView {
   }
 
   dropRepo(did) {
-    this.since.delete(did)
+    this.trackedRecords -= this.repos.get(did)?.cids.size ?? 0
+    this.repos.delete(did)
     for (const k of [...this.messages.keys()]) {
       if (k.startsWith(`${did}/`)) this.messages.delete(k)
     }
@@ -266,43 +289,9 @@ export class SpaceView {
     this.version++
   }
 
-  // listRepoOps with a commit MAC request; retries once with a re-resolved
-  // KEM key on MAC failure. Throws if the MAC cannot be verified.
-  async repoOps(repo, since) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const doc = await resolveDid(repo)
-      if (!doc.kemKey) throw new Error(`${repo} has no #atproto_kem key`)
-      const enc = await encapsulate(doc.kemKey)
-      const host = doc.pds
-      const { body, headers } = await hostCall(host, 'com.atproto.space.listRepoOps', {
-        query: { space: this.space.uri, repo, since, limit: 100 },
-        headers: {
-          ...(await this.signed(repo)),
-          'accept-signature': formatMacRequest(COMMIT_MAC_PROFILE, enc.keyShare),
-        },
-      })
-      try {
-        const commit = { ...body.commit }
-        if (commit.data?.$bytes !== undefined) {
-          commit.data = new Uint8Array(Buffer.from(commit.data.$bytes, 'base64'))
-        }
-        verifyCommitMac(commit, { ...enc, headers })
-        return body.ops ?? []
-      } catch (err) {
-        if (attempt === 0) {
-          forgetDid(repo)
-          continue
-        }
-        throw new Error(`MAC verification failed for ${repo}: ${err.message}`)
-      }
-    }
-    return []
-  }
-
   applyOps(repo, ops) {
     let changed = false
     for (const op of ops) {
-      if (op.rev && (!this.since.get(repo) || op.rev > this.since.get(repo))) this.since.set(repo, op.rev)
       if (op.collection === config.reactionCollection) {
         changed = this.applyReaction(repo, op.rkey, op.cid == null ? null : op.value) || changed
         continue
@@ -383,13 +372,35 @@ export class SpaceView {
   }
 
   async readRepo(repo) {
-    // Page until a short page; listRepoOps returns up to `limit` ops.
-    for (let page = 0; page < 50; page++) {
-      const ops = await this.repoOps(repo, this.since.get(repo))
-      if (!this.writers.has(repo)) return // removed meanwhile
-      this.applyOps(repo, ops)
-      if (ops.length < 100) return
+    const previous = this.repos.get(repo)
+    const pulled = await this.reader.pullRepo({
+      repo,
+      head: previous?.head,
+      lookup: (collection, rkey) => previous?.cids.get(`${collection}/${rkey}`),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    }).catch((err) => {
+      if (['RepoTakendown', 'RepoSuspended', 'RepoDeactivated'].includes(err.error)) return { type: 'empty' }
+      throw err
+    })
+    if (!this.writers.has(repo)) return
+    if (pulled.type === 'empty') {
+      this.dropRepo(repo)
+      return
     }
+    const snapshot = pulled.type === 'snapshot'
+    const records = snapshot ? pulled.records : pulled.changes
+    const cids = snapshot ? new Map() : new Map(previous.cids)
+    for (const { collection, rkey, cid } of records) {
+      const key = `${collection}/${rkey}`
+      if (cid === null) cids.delete(key)
+      else cids.set(key, cid)
+    }
+    const count = this.trackedRecords - (previous?.cids.size ?? 0) + cids.size
+    if (count > MAX_TRACKED_RECORDS) throw new Error('Space exceeds the verified record limit')
+    if (snapshot) this.dropRepo(repo)
+    this.applyOps(repo, records.map(({ record, ...op }) => ({ ...op, value: record })))
+    this.repos.set(repo, { head: pulled.head, cids })
+    this.trackedRecords = count
   }
 
   async syncNow() {
@@ -398,9 +409,9 @@ export class SpaceView {
     // An existing credential keeps working after the viewer is removed
     // (until it expires, about 10 minutes). Re-authorizing on each sweep
     // bounds how long a removed member can keep reading through Waystation.
-    if (sweep && this.lastSweep) this.cred = null
-    if (sweep) this.lastSweep = now
+    if (sweep) await this.reader.authorize({ renew: true })
     const dirty = await this.pollWriters()
+    if (sweep) this.lastSweep = now
     const repos = sweep ? [...this.writers] : [...dirty].filter((d) => this.writers.has(d))
     // Read at most READ_CONCURRENCY repos at a time.
     const failed = []

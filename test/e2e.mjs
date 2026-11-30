@@ -1,8 +1,8 @@
-// End-to-end test against a running Waystation server and the Spaces sandbox.
-// Signs in two sandbox accounts through the real OAuth pages with a headless
+// End-to-end test against a dedicated Waystation server and beta-enabled PDS.
+// Signs in two dedicated test accounts through the real OAuth pages with a headless
 // browser, then exercises the API as each user.
 //
-// Env (from SANDBOX_ENV, default ../clockwork-conductor/spaces-sandbox-test/.env):
+// Env file path (WAYSTATION_E2E_ENV):
 //   PLAYER_HANDLE, PLAYER_MAIN_PASSWORD, PLAYER_APP_PASSWORD  (space owner)
 //   NONMEMBER_HANDLE, NONMEMBER_MAIN_PASSWORD, NONMEMBER_APP_PASSWORD (member)
 //   PDS_URL
@@ -15,18 +15,24 @@ import { readFileSync } from 'node:fs'
 import { deflateSync } from 'node:zlib'
 import { chromium } from 'playwright-core'
 
-const envFile = process.env.SANDBOX_ENV ?? new URL('../../clockwork-conductor/spaces-sandbox-test/.env', import.meta.url)
-const sandbox = {}
+const envFile = process.env.WAYSTATION_E2E_ENV
+if (!envFile || !process.env.WAYSTATION_URL) {
+  throw new Error('Set WAYSTATION_E2E_ENV and WAYSTATION_URL for a dedicated beta test instance.')
+}
+const accounts = {}
 for (const line of readFileSync(envFile, 'utf8').split(/\r?\n/)) {
   const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/)
-  if (m) sandbox[m[1]] = m[2].replace(/^["']|["']$/g, '')
+  if (m) accounts[m[1]] = m[2].replace(/^["']|["']$/g, '')
 }
-const WAYSTATION = process.env.WAYSTATION_URL ?? 'http://127.0.0.1:8790'
+const WAYSTATION = process.env.WAYSTATION_URL
 const BROWSER = process.env.BROWSER ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
-const PDS = sandbox.PDS_URL
+const PDS = accounts.PDS_URL
 
-const owner = { name: 'owner', handle: sandbox.PLAYER_HANDLE, password: sandbox.PLAYER_MAIN_PASSWORD, app: sandbox.PLAYER_APP_PASSWORD }
-const member = { name: 'member', handle: sandbox.NONMEMBER_HANDLE, password: sandbox.NONMEMBER_MAIN_PASSWORD, app: sandbox.NONMEMBER_APP_PASSWORD }
+const owner = { name: 'owner', handle: accounts.PLAYER_HANDLE, password: accounts.PLAYER_MAIN_PASSWORD, app: accounts.PLAYER_APP_PASSWORD }
+const member = { name: 'member', handle: accounts.NONMEMBER_HANDLE, password: accounts.NONMEMBER_MAIN_PASSWORD, app: accounts.NONMEMBER_APP_PASSWORD }
+if (!PDS || ![owner, member].every(({ handle, password, app }) => handle && password && app) || owner.handle === member.handle) {
+  throw new Error('Provide a PDS URL and credentials for two distinct test accounts.')
+}
 
 let pass = 0
 let fail = 0

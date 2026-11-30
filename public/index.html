@@ -34,15 +34,14 @@
     <section class="card narrow">
       <h2>Sign in</h2>
       <p class="notice">
-        Waystation is a test client for atproto Spaces on the Spaces alpha sandbox.
-        The sandbox is shared and Spaces content is not end-to-end encrypted:
-        the people who run the sandbox can read it, and so can the operator of
-        this Waystation server. Do not post anything private.
+        Waystation requires an atproto account on a server that supports Spaces.
+        Space members and the operators of the services handling messages may
+        be able to read them. Use test data during beta validation.
         <a href="/privacy">Privacy details</a>.
       </p>
       <form id="login-form">
         <label for="handle">Your handle</label>
-        <input id="handle" name="handle" autocomplete="username" placeholder="you.spaces-alpha.bsky.network" required>
+        <input id="handle" name="handle" autocomplete="username" placeholder="you.example.com" required>
         <label class="check"><input id="owner" type="checkbox"> I want to host spaces (create spaces and manage members)</label>
         <button type="submit">Sign in</button>
       </form>

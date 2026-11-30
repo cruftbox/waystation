@@ -97,6 +97,7 @@ export async function resolveDid(did) {
   const aka = (raw.alsoKnownAs ?? []).find((a) => a.startsWith('at://'))
   const doc = {
     did,
+    raw,
     pds: svc?.serviceEndpoint ? String(svc.serviceEndpoint).replace(/\/$/, '') : null,
     kemKey: kem ? `did:key:${kem.publicKeyMultibase}` : null,
     claimedHandle: aka ? aka.slice('at://'.length) : null,

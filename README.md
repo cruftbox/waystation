@@ -9,7 +9,7 @@ A lightweight chat client for atproto Spaces. People sign in with their atproto 
   <img src="docs/screenshots/mobile-light.png" width="180" alt="Waystation on a phone in light mode: the space list above a chat with an image and a message">
 </p>
 
-Status: works against the Spaces alpha sandbox. Spaces enters public beta on 2026-12-01; expect changes. See [SCOPE.md](SCOPE.md) for decisions and plan, and [DEPLOY.md](DEPLOY.md) for the server setup.
+Status: beta development. Live beta validation is pending. See [SCOPE.md](SCOPE.md) for project history and [DEPLOY.md](DEPLOY.md) for the server setup.
 
 ## How it works
 
@@ -39,7 +39,9 @@ Requires Node 22.13 or later (uses `node:sqlite`).
     cp .env.example .env     # set SESSION_KEY; PUBLIC_URL=http://127.0.0.1:8790 uses the loopback OAuth client
     npm start
     npm test                 # unit tests
-    npm run e2e              # end-to-end against the sandbox; needs two sandbox accounts and Edge or Chrome
+    npm run e2e              # requires WAYSTATION_URL, WAYSTATION_E2E_ENV, and Edge or Chrome
+
+Set `WAYSTATION_URL` to a dedicated beta test instance configured with a fresh SQLite database. Set `WAYSTATION_E2E_ENV` to a local credentials file with `PDS_URL` and the two test accounts described in [the E2E harness](test/e2e.mjs). The harness creates and cleans up a test room and writes test records. Use dedicated accounts on the same beta-enabled PDS.
 
 With a loopback `PUBLIC_URL`, the space type's declaration must already resolve. Tests on 2026-11-14 used `SPACE_TYPE=com.cruftbox.clockwork.waystationspace`, `MESSAGE_COLLECTION=com.cruftbox.clockwork.waystationmessage` and `REACTION_COLLECTION=com.cruftbox.clockwork.waystationreaction`, whose declarations resolve through the existing `_lexicon.clockwork.cruftbox.com` record.
 

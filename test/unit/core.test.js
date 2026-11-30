@@ -53,6 +53,42 @@ const op = (rkey, rev, value, extra = {}) => ({
   collection: 'com.example.waystation.message', rkey, rev, cid: 'bafy', prev: null, value, ...extra,
 })
 
+test('verified repo pulls restore history, apply changes, and discard removed repos', async () => {
+  const collection = 'com.example.waystation.message'
+  const head = { rev: 'snapshot', state: new Uint8Array() }
+  const first = { collection, rkey: 'first', cid: 'cid-1', record: { text: 'first' } }
+  const reader = {
+    async pullRepo({ head: known, lookup }) {
+      if (!known) return { type: 'snapshot', head, records: [first] }
+      assert.equal(known, head)
+      assert.equal(lookup(collection, 'first'), 'cid-1')
+      return {
+        type: 'changes',
+        head: { ...head, rev: 'updated' },
+        changes: [
+          { collection, rkey: 'first', cid: null },
+          { ...first, rkey: 'second', record: { text: 'second' } },
+        ],
+      }
+    },
+  }
+  const v = new SpaceView({ session: { did: OWNER }, space: parseSpaceUri(SPACE), reader })
+  v.writers.add(OTHER)
+  await v.readRepo(OTHER)
+  assert.deepEqual(v.list().map((m) => m.text), ['first'])
+  await v.readRepo(OTHER)
+  assert.deepEqual(v.list().map((m) => m.text), ['second'])
+
+  reader.pullRepo = async () => {
+    v.writers.delete(OTHER)
+    v.dropRepo(OTHER)
+    return { type: 'snapshot', head, records: [first] }
+  }
+  await v.readRepo(OTHER)
+  assert.deepEqual(v.list(), [])
+  assert.equal(v.trackedRecords, 0)
+})
+
 test('applyOps adds, updates, deletes and ignores other collections', () => {
   const v = view()
   v.writers.add(OTHER)
@@ -62,7 +98,6 @@ test('applyOps adds, updates, deletes and ignores other collections', () => {
     { collection: 'com.other.thing', rkey: 'x', rev: 'r3', cid: 'bafy', value: { text: 'nope' } },
   ])
   assert.deepEqual(v.list().map((m) => m.text), ['one', 'two'])
-  assert.equal(v.since.get(OTHER), 'r3')
   assert.equal(v.list()[0].uri, `${SPACE}/${OTHER}/com.example.waystation.message/1`)
   const before = v.version
   v.applyOps(OTHER, [{ collection: 'com.example.waystation.message', rkey: '1', rev: 'r4', cid: null }])
@@ -108,7 +143,7 @@ test('dropRepo hides a removed writer', () => {
   v.applyOps(OWNER, [op('2', 'r2', { text: 'mine', createdAt: '2026-01-01T00:00:02Z' })])
   v.dropRepo(OTHER)
   assert.deepEqual(v.list().map((m) => m.text), ['mine'])
-  assert.equal(v.since.has(OTHER), false)
+  assert.equal(v.repos.has(OTHER), false)
 })
 
 test('cipher round-trips and detects tampering', () => {

@@ -363,13 +363,17 @@ const UPSTREAM_MESSAGE = 'A server Waystation depends on could not be reached or
 function explain(err) {
   if (err instanceof HttpError) return err
   if (err instanceof XrpcError) {
+    if (err.method === 'com.atproto.space.getDelegationToken'
+      && (err.status === 501 || err.error === 'MethodNotFound' || (err.status === 404 && !err.error))) {
+      return new HttpError(409, 'SpacesUnsupported', 'Your account server does not support atproto Spaces yet.')
+    }
     if (err.status === 403 && err.error === 'ScopeMissingError' && err.method === 'com.atproto.repo.uploadBlob') {
       return new HttpError(403, 'NeedUploadSignIn', 'Sign out and sign in again to allow attaching files.')
     }
     if (err.status === 403 && err.error === 'ScopeMissingError') {
       return new HttpError(403, 'NeedOwnerSignIn', 'Your sign-in does not allow this. Sign in again with "I want to host spaces" checked.')
     }
-    if (['SpaceNotFound', 'SpaceDeleted', 'NotAMember', 'Forbidden', 'AuthRequired'].includes(err.error) || err.status === 403) {
+    if (['SpaceNotFound', 'SpaceDeleted', 'NotAMember', 'AppNotAuthorized', 'Forbidden', 'AuthRequired'].includes(err.error) || err.status === 403) {
       return new HttpError(403, 'NoAccess', 'You are not a member of this space, or it no longer exists.')
     }
     if (err.status === 429) return new HttpError(429, 'UpstreamRateLimited', 'The space host is rate limiting; try again shortly.')
@@ -782,6 +786,7 @@ async function route(req, res) {
       if (!isDid(body.did)) throw new HttpError(400, 'BadDid')
       await removeMember(session, space, body.did)
       q.memberDel.run(space.uri, body.did)
+      views.delete(`${body.did} ${space.uri}`)
       log('member removed', space.uri, body.did)
       return send(res, 200, { ok: true })
     }
