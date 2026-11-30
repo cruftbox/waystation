@@ -7,8 +7,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { config, isLoopback } from './config.js'
 import { openDb, makeCipher, purgeExpired } from './db.js'
-import { makeOAuthClient, clientMetadata, scopes, callbackPath, canUpload, canReact, canReadGroups } from './oauth.js'
-import { readGroup } from './groups.js'
+import { makeOAuthClient, clientMetadata, scopes, callbackPath, canUpload, canReact, canReadGroups, canManageGroupMembership } from './oauth.js'
+import { readGroup, changeGroupMembership, validGroupInvite } from './groups.js'
 import { resolveHandle, displayHandle, isDid, sweepCaches } from './identity.js'
 import {
   SpaceView, XrpcError, parseSpaceUri, postMessage, uploadBlob, addReaction, deleteReaction, paletteEmoji, REACTION_EMOJI, createSpace, listMembers, addMember, removeMember,
@@ -410,7 +410,10 @@ async function route(req, res) {
     const handle = String(url.searchParams.get('handle') ?? '').trim().replace(/^@/, '')
     if (!handle || handle.length > 253) return redirect(res, '/?error=' + encodeURIComponent('Enter your handle.'))
     const wantOwner = url.searchParams.get('owner') === '1'
-    const requested = scopes({ groups: url.searchParams.get('groups') === '1' })
+    const requested = scopes({
+      groups: url.searchParams.get('groups') === '1',
+      groupMembership: url.searchParams.get('groupMembership') === '1',
+    })
     const nonce = token()
     try {
       const authUrl = await oauth.authorize(handle, {
@@ -477,6 +480,7 @@ async function route(req, res) {
       canUpload: canUpload(scope),
       canReact: canReact(scope),
       canReadGroups: canReadGroups(scope),
+      canManageGroupMembership: canManageGroupMembership(scope),
       reactions: REACTION_EMOJI,
       maxImageBytes: config.maxImageBytes,
       maxPdfBytes: config.maxPdfBytes,
@@ -507,6 +511,34 @@ async function route(req, res) {
       throw new HttpError(403, 'NeedGroupsSignIn', 'Sign in again with Atmosphere Groups access selected.')
     }
     return send(res, 200, await readGroup(session, did))
+  }
+
+  if (method === 'POST' && path === '/api/group/membership') {
+    limiter.hit(`group-action:${session.did}`, 6)
+    if (!canManageGroupMembership(await grantedScope(session))) {
+      throw new HttpError(403, 'NeedGroupMembershipSignIn', 'Sign in again with group membership access selected.')
+    }
+    const { did, action, invite } = await readJson(req)
+    if (!isDid(did) || !['join', 'confirm', 'leave'].includes(action)) {
+      throw new HttpError(400, 'BadGroupMembershipRequest', 'Enter a valid group DID and membership action.')
+    }
+    if (invite && (action !== 'join' || !validGroupInvite(invite, did, session.did))) {
+      throw new HttpError(400, 'BadGroupInvite', 'Enter an invitation for your account from this group.')
+    }
+    try {
+      const result = await changeGroupMembership(session, did, action, invite)
+      if (action === 'leave') {
+        for (const [key, view] of views) {
+          if (view.session.did === session.did && view.space.authority === did) views.delete(key)
+        }
+      }
+      return send(res, 200, result)
+    } catch (err) {
+      if (err.error === 'JoinClosed') throw new HttpError(403, 'JoinClosed', 'This group requires an invitation.')
+      if (err.error === 'InvalidInvite') throw new HttpError(400, 'InvalidInvite', 'The group rejected this invitation.')
+      if (err.error === 'GroupNotFound') throw new HttpError(404, 'GroupNotFound', 'The host could not find this group.')
+      throw err
+    }
   }
 
   if (method === 'GET' && path === '/api/spaces') {

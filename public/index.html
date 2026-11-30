@@ -44,6 +44,7 @@
         <input id="handle" name="handle" autocomplete="username" placeholder="you.example.com" required>
         <label class="check"><input id="owner" type="checkbox"> I want to host spaces (create spaces and manage members)</label>
         <label class="check"><input id="groups-access" type="checkbox"> I want to open Atmosphere Groups</label>
+        <label class="check"><input id="group-membership-access" type="checkbox"> I want to join or leave Atmosphere Groups</label>
         <button type="submit">Sign in</button>
       </form>
       <p class="small">You sign in on your own server's page. Waystation never sees your password.</p>
@@ -62,6 +63,14 @@
         <p id="group-hint" class="small" hidden>Sign in with Atmosphere Groups access to open a group.</p>
         <p id="group-status" class="small" role="status"></p>
         <ul id="group-rooms" class="spaces"></ul>
+        <form id="group-membership-form" hidden>
+          <label for="group-invite">Invitation URI (optional)</label>
+          <input id="group-invite" placeholder="at:space/…" maxlength="4096">
+          <button type="submit" value="join">Join or request access</button>
+          <button type="submit" value="confirm">Confirm membership</button>
+          <button type="submit" value="leave">Leave group</button>
+        </form>
+        <p id="group-action-status" class="small" role="status"></p>
       </section>
       <section>
         <h2>Hosting</h2>

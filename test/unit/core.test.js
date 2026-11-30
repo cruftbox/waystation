@@ -308,8 +308,8 @@ test('scopes request upload permission and canUpload reads it', () => {
 // ---------- reactions ----------
 
 const { reactionFromRecord, paletteEmoji, REACTION_EMOJI } = await import('../../src/spaces.js')
-const { canReact, canReadGroups } = await import('../../src/oauth.js')
-const { readGroup } = await import('../../src/groups.js')
+const { canReact, canReadGroups, canManageGroupMembership } = await import('../../src/oauth.js')
+const { readGroup, changeGroupMembership, validGroupInvite } = await import('../../src/groups.js')
 const MSG = (rkey) => `${SPACE}/${OWNER}/com.example.waystation.message/${rkey}`
 
 test('palette has 16 emoji and matches with or without the variation selector', () => {
@@ -365,6 +365,54 @@ test('group read scopes are opt-in and do not grant group writes', () => {
   assert.equal(canReadGroups(member), true)
   assert.equal(canReadGroups(member.replace('skey=self&action=read', 'skey=self&action=read_self')), false)
   assert.doesNotMatch(member, /org\.atgrp\.[^ ]*action=(?:create|update|delete)/)
+  assert.equal(canManageGroupMembership(member), false)
+  const actionScopes = scopes({ groupMembership: true }).member
+  assert.equal(canManageGroupMembership(actionScopes), true)
+  assert.equal(canReadGroups(actionScopes), true)
+})
+
+test('group invites must address the signed-in inbox and originate from the selected group', () => {
+  const invite = `at:space/${OTHER}/org.atgrp.inbox/self/${OWNER}/org.atgrp.invite/3n2bgzhi4hp2a`
+  assert.equal(validGroupInvite(invite, OWNER, OTHER), true)
+  assert.equal(validGroupInvite(invite, OTHER, OTHER), false)
+  assert.equal(validGroupInvite(invite, OWNER, OWNER), false)
+  assert.equal(validGroupInvite(`${invite}?x=1`, OWNER, OTHER), false)
+})
+
+test('group join and leave use method-bound personal service auth and clean up confirmation', async () => {
+  const viewer = { did: OTHER }
+  const seen = []
+  const host = 'https://groups.example.com'
+  const transport = {
+    async resolveHost(did) {
+      assert.equal(did, OWNER)
+      return host
+    },
+    async userCall(session, method, options) {
+      assert.equal(session, viewer)
+      seen.push([method, options])
+      return { token: 'service-token' }
+    },
+    async remoteCall(endpoint, method, options) {
+      assert.equal(endpoint, host)
+      assert.equal(options.headers.authorization, 'Bearer service-token')
+      assert.equal(options.body.group, OWNER)
+      seen.push([method, options])
+      return { body: { status: 'pending' } }
+    },
+  }
+  assert.deepEqual(await changeGroupMembership(viewer, OWNER, 'join', undefined, transport), { status: 'pending' })
+  assert.deepEqual(seen[0][1].query, { aud: OWNER, lxm: 'org.atgrp.requestJoin' })
+  assert.deepEqual(await changeGroupMembership(viewer, OWNER, 'confirm', undefined, transport), { status: 'confirmed' })
+  assert.deepEqual(await changeGroupMembership(viewer, OWNER, 'leave', undefined, transport), { status: 'left' })
+  assert.deepEqual(seen.slice(2).map(([method]) => method), [
+    'com.atproto.space.createRecord', 'com.atproto.server.getServiceAuth',
+    'org.atgrp.leaveGroup', 'com.atproto.space.deleteRecord',
+  ])
+  assert.deepEqual(seen.at(-1)[1].body, {
+    space: `at:space/${OWNER}/org.atgrp.members/self`,
+    repo: OTHER, collection: 'org.atgrp.confirmation', rkey: 'self',
+  })
 })
 
 test('group discovery filters foreign, incompatible, duplicate, and denied rooms', async () => {

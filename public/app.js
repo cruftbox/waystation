@@ -8,6 +8,7 @@ const GROUP_MS = 5 * 60 * 1000
 let me = null
 let current = null // { uri, name, isOwner, version }
 let pollTimer = null
+let openedGroup = null
 
 function flash(text) {
   const el = $('flash')
@@ -62,6 +63,10 @@ function showSignedOut() {
   $('group-rooms').replaceChildren()
   $('group-status').textContent = ''
   $('group-did').value = ''
+  openedGroup = null
+  $('group-membership-form').hidden = true
+  $('group-invite').value = ''
+  $('group-action-status').textContent = ''
   $('signed-in').hidden = true
   $('who').hidden = true
   $('signed-out').hidden = false
@@ -74,6 +79,7 @@ $('login-form').addEventListener('submit', (ev) => {
   const p = new URLSearchParams({ handle })
   if ($('owner').checked) p.set('owner', '1')
   if ($('groups-access').checked) p.set('groups', '1')
+  if ($('group-membership-access').checked) p.set('groupMembership', '1')
   // A plain navigation, so the redirect to the sign-in server is allowed.
   window.location.href = `/oauth/login?${p}`
 })
@@ -131,11 +137,17 @@ $('group-form').addEventListener('submit', async (ev) => {
   const rooms = $('group-rooms')
   const submit = ev.currentTarget.querySelector('button')
   submit.disabled = true
+  openedGroup = null
+  $('group-membership-form').hidden = true
+  $('group-invite').value = ''
+  $('group-action-status').textContent = ''
   rooms.replaceChildren()
   status.textContent = 'Opening group…'
   try {
     const group = await api(`/api/group?${new URLSearchParams({ did })}`)
     if (me !== viewer) return
+    openedGroup = group
+    $('group-membership-form').hidden = !me.canManageGroupMembership
     const membership = {
       confirmed: 'Membership confirmed',
       unconfirmed: 'Membership awaiting confirmation',
@@ -162,6 +174,46 @@ $('group-form').addEventListener('submit', async (ev) => {
     if (me === viewer) status.textContent = err.message
   } finally {
     submit.disabled = false
+  }
+})
+
+$('group-membership-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault()
+  const group = openedGroup
+  const viewer = me
+  if (!group || !ev.submitter) return
+  const action = ev.submitter.value
+  const invite = action === 'join' ? $('group-invite').value.trim() : ''
+  const status = $('group-action-status')
+  const form = ev.currentTarget
+  const buttons = [...form.querySelectorAll('button')]
+  buttons.forEach((button) => { button.disabled = true })
+  status.textContent = 'Contacting the group host…'
+  try {
+    const result = await api('/api/group/membership', { method: 'POST', body: { did: group.did, action, invite } })
+    if (me !== viewer || openedGroup !== group) return
+    status.textContent = {
+      pending: 'Join request sent',
+      admitted: 'Admitted. Confirm your membership to finish joining.',
+      confirmed: 'Membership confirmed. Reopen the group to refresh its rooms.',
+      left: 'You left the group.',
+    }[result.status] ?? 'The host returned an unknown membership status.'
+    if (result.confirmationCleanupPending) status.textContent += ' The host did not confirm cleanup of your confirmation record.'
+    if (result.status === 'left') {
+      $('group-rooms').replaceChildren()
+      $('group-status').textContent = group.name
+      if (current?.uri.startsWith(`at:space/${group.did}/`)) {
+        stopPolling()
+        current = null
+        $('chat').hidden = true
+        $('active').hidden = true
+        $('empty').hidden = false
+      }
+    }
+  } catch (err) {
+    if (me === viewer && openedGroup === group) status.textContent = err.message
+  } finally {
+    buttons.forEach((button) => { button.disabled = false })
   }
 })
 

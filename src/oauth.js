@@ -14,18 +14,35 @@ import { FILE_TYPES } from './files.js'
 // Both also request upload permission for the attachment types.
 const groupReads = ['org.atgrp.meta', 'org.atgrp.members']
   .map((type) => `space:${type}?authority=*&skey=self&action=read`)
+const groupActions = [
+  'space:org.atgrp.members?authority=*&skey=self&collection=org.atgrp.confirmation&action=create&action=delete',
+  'rpc:org.atgrp.requestJoin?aud=*',
+  'rpc:org.atgrp.leaveGroup?aud=*',
+]
 
-export function scopes({ groups = false } = {}) {
+export function scopes({ groups = false, groupMembership = false } = {}) {
   const chat = `space:${config.spaceType}?authority=*&collection=${config.messageCollection}&collection=${config.reactionCollection}`
   const manage = `space:${config.spaceType}?authority=*&manage=create&manage=update`
   const upload = `blob?${[...FILE_TYPES].sort().map((t) => `accept=${t}`).join('&')}`
-  const member = ['atproto', chat, upload, ...(groups ? groupReads : [])].join(' ')
+  const member = [
+    'atproto', chat, upload,
+    ...(groups || groupMembership ? groupReads : []),
+    ...(groupMembership ? groupActions : []),
+  ].join(' ')
   return { member, owner: `${member} ${manage}` }
 }
 
 export function canReadGroups(granted) {
+  return hasGroupScopes(granted, groupReads)
+}
+
+export function canManageGroupMembership(granted) {
+  return hasGroupScopes(granted, groupActions)
+}
+
+function hasGroupScopes(granted, expected) {
   const tokens = String(granted ?? '').split(/\s+/)
-  return groupReads.every((scope) => {
+  return expected.every((scope) => {
     const [resource, query] = scope.split('?')
     return tokens.some((token) => {
       const [name, params] = token.split('?')
@@ -54,7 +71,7 @@ export function canReact(granted) {
 export const callbackPath = '/oauth/callback'
 
 export function clientMetadata() {
-  const { owner } = scopes({ groups: true })
+  const { owner } = scopes({ groupMembership: true })
   if (isLoopback) {
     // Development only: the authorization server accepts loopback clients
     // without hosted metadata.

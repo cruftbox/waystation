@@ -82,7 +82,7 @@ export async function asUser(session, method, { query, body } = {}) {
 
 // ---------- unauthenticated or credential calls to another host ----------
 
-async function hostCall(host, method, { query, body, headers = {} } = {}) {
+export async function hostCall(host, method, { query, body, headers = {} } = {}) {
   const res = await safeFetch(`${host}/xrpc/${method}${qs(query)}`, {
     method: body ? 'POST' : 'GET',
     headers: body ? { ...headers, 'content-type': 'application/json' } : headers,

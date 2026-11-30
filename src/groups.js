@@ -1,13 +1,56 @@
 // Read a group's published participation records using the viewer's own access.
-import { isValidRecordKey } from '@atproto/syntax'
+import { AtUri, isSpaceAtUriString, isValidRecordKey } from '@atproto/syntax'
 import { config } from './config.js'
-import { parseSpaceUri, SpaceView } from './spaces.js'
+import { pdsFor } from './identity.js'
+import { asUser, hostCall, parseSpaceUri, SpaceView } from './spaces.js'
 
 const MAX_ROOM_CHECKS = 24
 const ROOM_CHECK_BATCH = 4
 const denied = (err) => ['SpaceNotFound', 'SpaceDeleted', 'NotAMember', 'Forbidden', 'AppNotAuthorized'].includes(err.error)
   || err.status === 403
 const missingRecord = (err) => ['RecordNotFound', 'RepoNotFound'].includes(err.error)
+
+export function validGroupInvite(invite, groupDid, memberDid) {
+  if (!isSpaceAtUriString(invite)) return false
+  const ref = new AtUri(invite)
+  return ref.spaceDid === memberDid && ref.spaceType === 'org.atgrp.inbox'
+    && ref.skey === 'self' && ref.authorDid === groupDid
+    && ref.collection === 'org.atgrp.invite' && Boolean(ref.rkey)
+    && ref.toString() === invite && !ref.search && !ref.hash
+}
+
+export async function changeGroupMembership(session, did, action, invite, {
+  userCall = asUser, remoteCall = hostCall, resolveHost = pdsFor,
+} = {}) {
+  const space = `at:space/${did}/org.atgrp.members/self`
+  const collection = 'org.atgrp.confirmation'
+  const ref = { space, repo: session.did, collection, rkey: 'self' }
+  if (action === 'confirm') {
+    try {
+      await userCall(session, 'com.atproto.space.createRecord', {
+        body: { ...ref, record: { $type: collection, createdAt: new Date().toISOString() } },
+      })
+    } catch (err) {
+      if (err.error !== 'RecordAlreadyExists') throw err
+    }
+    return { status: 'confirmed' }
+  }
+  const method = action === 'join' ? 'org.atgrp.requestJoin' : 'org.atgrp.leaveGroup'
+  const host = await resolveHost(did)
+  const { token } = await userCall(session, 'com.atproto.server.getServiceAuth', { query: { aud: did, lxm: method } })
+  if (typeof token !== 'string' || !token) throw new Error('Missing group service authorization')
+  const { body } = await remoteCall(host, method, {
+    headers: { authorization: `Bearer ${token}` },
+    body: { group: did, ...(invite ? { invite } : {}) },
+  })
+  if (action === 'join') return { status: body.status }
+  try {
+    await userCall(session, 'com.atproto.space.deleteRecord', { body: ref })
+  } catch (err) {
+    if (!missingRecord(err)) return { status: 'left', confirmationCleanupPending: true }
+  }
+  return { status: 'left' }
+}
 
 export async function readGroup(session, did, openView = (space) => new SpaceView({ session, space })) {
   const groupSpace = (type) => openView(parseSpaceUri(`at:space/${did}/org.atgrp.${type}/self`))
