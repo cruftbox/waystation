@@ -9,6 +9,7 @@
 // the sync loop verified on the alpha sandbox (soak test, 2026-11-13).
 
 import { P256Keypair } from '@atproto/crypto'
+import { AtUri, SpaceRef, isSpaceRefString, isSpaceAtUriString } from '@atproto/syntax'
 import {
   COMMIT_MAC_PROFILE,
   createSpaceSigHeaders,
@@ -98,11 +99,10 @@ async function hostCall(host, method, { query, body, headers = {} } = {}) {
   return parse(method, res)
 }
 
-// at://<authority DID>/space/<type>/<skey>
 export function parseSpaceUri(uri) {
-  const m = /^at:\/\/(did:[a-z]+:[a-zA-Z0-9._:%-]+)\/space\/([a-zA-Z0-9.-]+)\/([a-zA-Z0-9._~:-]{1,512})$/.exec(String(uri ?? ''))
-  if (!m) return null
-  return { uri: m[0], authority: m[1], spaceType: m[2], skey: m[3] }
+  if (!isSpaceRefString(uri)) return null
+  const ref = SpaceRef.parse(uri)
+  return { uri: ref.toString(), authority: ref.spaceDid, spaceType: ref.spaceType, skey: ref.skey }
 }
 
 // ---------- message records ----------
@@ -137,19 +137,21 @@ export function paletteEmoji(s) {
   return typeof s === 'string' && s.length <= 16 ? EMOJI_BY_BARE.get(bareEmoji(s)) ?? null : null
 }
 
-// The URI Waystation uses for a message: at://<author>/<collection>/<rkey>.
-export function messageUri(repo, rkey) {
-  return `at://${repo}/${config.messageCollection}/${rkey}`
+function messageUri(space, repo, rkey) {
+  return SpaceRef.parse(space.uri).recordUri(repo, config.messageCollection, rkey).toString()
 }
 
 // { subject, emoji } from a reaction record, or null. The subject must be a
 // Waystation message URI; the emoji must be in the palette.
-export function reactionFromRecord(value) {
+export function reactionFromRecord(value, space) {
   if (!value || typeof value !== 'object') return null
   const emoji = paletteEmoji(value.emoji)
   const subject = typeof value.subject === 'string' ? value.subject : ''
-  const m = subject.match(/^at:\/\/(did:[a-z]+:[A-Za-z0-9._:%-]{1,2048})\/([a-zA-Z0-9.-]{1,317})\/([A-Za-z0-9._~:-]{1,512})$/)
-  if (!emoji || !m || m[2] !== config.messageCollection) return null
+  if (!emoji || !isSpaceAtUriString(subject)) return null
+  const record = new AtUri(subject)
+  if (!record.authorDid || !record.rkey || record.collection !== config.messageCollection) return null
+  if (SpaceRef.for(subject).toString() !== space.uri) return null
+  if (messageUri(space, record.authorDid, record.rkey) !== subject) return null
   return { subject, emoji }
 }
 
@@ -319,7 +321,7 @@ export class SpaceView {
       const createdAt = !m.createdAt || Date.parse(m.createdAt) > Date.now() + FUTURE_SLACK_MS ? seenAt : m.createdAt
       this.messages.set(key, {
         seq: this.seq++,
-        uri: `at://${repo}/${op.collection}/${op.rkey}`,
+        uri: messageUri(this.space, repo, op.rkey),
         author: repo,
         rkey: op.rkey,
         text: m.text,
@@ -343,7 +345,7 @@ export class SpaceView {
   applyReaction(repo, rkey, value) {
     const key = `${repo}/${rkey}`
     if (value === null) return this.reactions.delete(key)
-    const r = reactionFromRecord(value)
+    const r = reactionFromRecord(value, this.space)
     if (!r) return this.reactions.delete(key)
     this.reactions.set(key, { author: repo, rkey, subject: r.subject, emoji: r.emoji, seq: this.seq++ })
     if (this.reactions.size > config.maxReactionsPerView) {

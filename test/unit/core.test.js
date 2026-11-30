@@ -16,7 +16,7 @@ const { RateLimiter, RateLimitError } = await import('../../src/ratelimit.js')
 
 const OWNER = 'did:plc:4nowfcob4en66jiemgz77efr'
 const OTHER = 'did:plc:3eo7g3hklz26k7kkketzqth7'
-const SPACE = `at://${OWNER}/space/com.example.waystation.space/3n2bgzhi4hp2a`
+const SPACE = `at:space/${OWNER}/com.example.waystation.space/3n2bgzhi4hp2a`
 
 test('parseSpaceUri accepts space URIs and rejects others', () => {
   assert.deepEqual(parseSpaceUri(SPACE), {
@@ -25,6 +25,8 @@ test('parseSpaceUri accepts space URIs and rejects others', () => {
   assert.equal(parseSpaceUri(`at://${OWNER}/app.bsky.feed.post/abc`), null)
   assert.equal(parseSpaceUri('https://example.com'), null)
   assert.equal(parseSpaceUri(`${SPACE}/extra`), null)
+  assert.equal(parseSpaceUri(`${SPACE}?query=value`), null)
+  assert.equal(parseSpaceUri(`at://${OWNER}/space/com.example.waystation.space/3n2bgzhi4hp2a`), null)
 })
 
 test('messageFromRecord cleans, caps and rejects', () => {
@@ -61,7 +63,7 @@ test('applyOps adds, updates, deletes and ignores other collections', () => {
   ])
   assert.deepEqual(v.list().map((m) => m.text), ['one', 'two'])
   assert.equal(v.since.get(OTHER), 'r3')
-  assert.equal(v.list()[0].uri, `at://${OTHER}/com.example.waystation.message/1`)
+  assert.equal(v.list()[0].uri, `${SPACE}/${OTHER}/com.example.waystation.message/1`)
   const before = v.version
   v.applyOps(OTHER, [{ collection: 'com.example.waystation.message', rkey: '1', rev: 'r4', cid: null }])
   assert.deepEqual(v.list().map((m) => m.text), ['two'])
@@ -272,7 +274,7 @@ test('scopes request upload permission and canUpload reads it', () => {
 
 const { reactionFromRecord, paletteEmoji, REACTION_EMOJI } = await import('../../src/spaces.js')
 const { canReact } = await import('../../src/oauth.js')
-const MSG = (rkey) => `at://${OWNER}/com.example.waystation.message/${rkey}`
+const MSG = (rkey) => `${SPACE}/${OWNER}/com.example.waystation.message/${rkey}`
 
 test('palette has 16 emoji and matches with or without the variation selector', () => {
   assert.equal(REACTION_EMOJI.length, 16)
@@ -283,11 +285,13 @@ test('palette has 16 emoji and matches with or without the variation selector', 
 })
 
 test('reactionFromRecord needs a Waystation message subject and a palette emoji', () => {
-  assert.deepEqual(reactionFromRecord({ subject: MSG('r1'), emoji: '👍' }), { subject: MSG('r1'), emoji: '👍' })
-  assert.equal(reactionFromRecord({ subject: MSG('r1'), emoji: '🦄' }), null)
-  assert.equal(reactionFromRecord({ subject: `at://${OWNER}/app.bsky.feed.post/r1`, emoji: '👍' }), null)
-  assert.equal(reactionFromRecord({ subject: 'https://example.com', emoji: '👍' }), null)
-  assert.equal(reactionFromRecord(null), null)
+  const space = parseSpaceUri(SPACE)
+  assert.deepEqual(reactionFromRecord({ subject: MSG('r1'), emoji: '👍' }, space), { subject: MSG('r1'), emoji: '👍' })
+  assert.equal(reactionFromRecord({ subject: MSG('r1'), emoji: '🦄' }, space), null)
+  assert.equal(reactionFromRecord({ subject: `${SPACE}/${OWNER}/app.bsky.feed.post/r1`, emoji: '👍' }, space), null)
+  assert.equal(reactionFromRecord({ subject: MSG('r1').replace('/3n2bgzhi4hp2a/', '/other/'), emoji: '👍' }, space), null)
+  assert.equal(reactionFromRecord({ subject: 'https://example.com', emoji: '👍' }, space), null)
+  assert.equal(reactionFromRecord(null, space), null)
 })
 
 test('reactions are counted once per author and emoji, only on shown messages, only from writers', () => {

@@ -15,20 +15,11 @@
     "publish-lexicons": "node scripts/publish-lexicons.mjs"
   },
   "dependencies": {
-    "@atproto/crypto": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/oauth-client": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/oauth-client-node": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/space": "0.0.0-spaces-alpha-20261112204144"
-  },
-  "overrides": {
-    "@atproto/crypto": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/syntax": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/star": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/lex-cbor": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/lex-data": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/lex-schema": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/lex-json": "0.0.0-spaces-alpha-20261112204144",
-    "@atproto/oauth-resolver": "0.0.0-spaces-alpha-20261112204144"
+    "@atproto/crypto": "0.5.9",
+    "@atproto/oauth-client": "0.10.0",
+    "@atproto/oauth-client-node": "0.5.22",
+    "@atproto/space": "0.1.0",
+    "@atproto/syntax": "0.8.0"
   },
   "devDependencies": {
     "playwright-core": "^1.49.1"

@@ -424,7 +424,7 @@ try {
   check('reaction removed by toggling off', rWithout.status === 200 && rOff.status === 200 && goneRx.ok, `${rWithout.status} ${rOff.status} ${goneRx.ms} ms`)
   const rBad = await reactB('🦄', true)
   check('emoji outside the palette refused', rBad.status === 400 && rBad.data.error === 'BadEmoji', `${rBad.status} ${rBad.data.error}`)
-  const rNoMsg = await reactB('👍', true, `at://${A.me.did}/${ownerMsg.uri.split('/')[3]}/3zzzzzzzzzzzz`)
+  const rNoMsg = await reactB('👍', true, ownerMsg.uri.replace(/\/[^/]+$/, '/3zzzzzzzzzzzz'))
   check('reaction to a message not in the space refused', rNoMsg.status === 404, `${rNoMsg.status} ${rNoMsg.data.error}`)
   // Page: open the palette on the owner's message and pick the dragon.
   const uiRx = await waitFor('UI palette', async () => A.page.evaluate(async () => {
