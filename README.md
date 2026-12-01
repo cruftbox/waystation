@@ -5,7 +5,7 @@
 A lightweight chat client for the atproto Spaces public beta. Sign in with your Atmosphere account, open a space, and chat. You can share images and PDFs, react, reply, search loaded messages, and edit or delete your own messages.
 
 <p>
-  <img src="docs/screenshots/desktop-dark.png" width="640" alt="Waystation in the Ocean theme, with hosted and joined spaces, image attachments in the chat, and active members">
+  <img src="docs/screenshots/desktop-dark.png" width="640" alt="Waystation in the Ocean theme, with joined spaces, image attachments in the chat, and active members">
 </p>
 
 The public beta is live at [waystation.cruftmanor.com](https://waystation.cruftmanor.com). You need an account on a server that supports Spaces. See [SCOPE.md](SCOPE.md) for the project history, [DEPLOY.md](DEPLOY.md) for the server setup, and [Privacy](https://waystation.cruftmanor.com/privacy) for what the server can see and store.
