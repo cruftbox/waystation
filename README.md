@@ -43,6 +43,10 @@ Requires Node 22.13 or later (uses `node:sqlite`).
 
 With a loopback `PUBLIC_URL`, the configured Space type declaration must already resolve. Run the [browser harness](test/e2e.mjs) only against a dedicated beta test instance with a fresh SQLite database and two dedicated accounts on the same PDS. Its cleanup currently uses app passwords and still needs to be updated for the public beta.
 
+## Contributors
+
+- Codex
+
 ## License
 
 MIT
