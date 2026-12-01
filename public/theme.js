@@ -1,10 +1,11 @@
-// Theme choice: System (follow the OS), Light or Dark. Loaded without defer
+// Theme choice: System (follow the OS) or a fixed palette. Loaded without defer
 // so the saved choice applies before first paint. Every page includes it.
 (function () {
   const KEY = 'waystation_theme'
   const root = document.documentElement
+  const themes = new Set(['light', 'dark', 'ocean', 'forest', 'midnight'])
   function apply(t) {
-    if (t === 'light' || t === 'dark') root.dataset.theme = t
+    if (themes.has(t)) root.dataset.theme = t
     else delete root.dataset.theme
   }
   let saved = null

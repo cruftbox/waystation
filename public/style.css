@@ -11,10 +11,9 @@
   --on-accent: #ffffff;
   --warn: #a33a1f;
 }
-/* Dark tokens: from the OS unless the user picked Light, or when the user
-   picked Dark. theme.js sets data-theme. */
+/* System follows the OS. Explicit themes set data-theme. */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+  :root:not([data-theme]) {
     --bg: #1a1816;
     --panel: #24211e;
     --text: #ece7de;
@@ -43,7 +42,47 @@
 }
 :root { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { color-scheme: dark; } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) { color-scheme: dark; } }
+:root[data-theme="ocean"] {
+  --bg: #edf5fa;
+  --panel: #f9fcff;
+  --text: #172d3a;
+  --muted: #4d6574;
+  --line: #c5d9e5;
+  --accent: #165c83;
+  --mine: #dcecf6;
+  --mine-tint: #ebf5fb;
+  --control: #68869a;
+  --on-accent: #ffffff;
+  --warn: #9b371e;
+}
+:root[data-theme="forest"] {
+  --bg: #edf2e8;
+  --panel: #fbfcf8;
+  --text: #223125;
+  --muted: #516454;
+  --line: #cbd8c6;
+  --accent: #305e42;
+  --mine: #dcebdc;
+  --mine-tint: #edf5e9;
+  --control: #748877;
+  --on-accent: #ffffff;
+  --warn: #9b371e;
+}
+:root[data-theme="midnight"] {
+  color-scheme: dark;
+  --bg: #101625;
+  --panel: #192337;
+  --text: #e7edf9;
+  --muted: #aab9d3;
+  --line: #34435e;
+  --accent: #a7c8ff;
+  --mine: #263b59;
+  --mine-tint: #202e47;
+  --control: #7385a5;
+  --on-accent: #111a2a;
+  --warn: #ffab9a;
+}
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 input[type=checkbox] { width: auto; margin-top: 3px; }
