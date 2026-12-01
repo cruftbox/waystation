@@ -8,7 +8,7 @@ process.env.MAX_MESSAGE_LENGTH = '10'
 process.env.MAX_MESSAGES_PER_VIEW = '3'
 process.env.WAYSTATION_ENV_FILE = '/nonexistent'
 
-const { parseSpaceUri, messageFromRecord, compareMessages, SpaceView } = await import('../../src/spaces.js')
+const { parseSpaceUri, messageFromRecord, compareMessages, SpaceView, postMessage, editMessage, deleteMessage } = await import('../../src/spaces.js')
 const { openDb, kvStore, makeCipher } = await import('../../src/db.js')
 const { isPrivateAddress, normalizeHandle, isDid } = await import('../../src/identity.js')
 const { checkUrl, safeFetch } = await import('../../src/net.js')
@@ -51,6 +51,48 @@ function view() {
 }
 const op = (rkey, rev, value, extra = {}) => ({
   collection: 'com.example.waystation.message', rkey, rev, cid: 'bafy', prev: null, value, ...extra,
+})
+
+test('sync keeps edits and replies in the same room, then removes deleted messages', () => {
+  const v = view()
+  const parent = `${SPACE}/${OWNER}/com.example.waystation.message/parent`
+  const editedAt = '2026-11-14T10:00:00.000Z'
+  v.applyOps(OTHER, [op('child', '1', { text: 'reply', replyTo: parent })])
+  assert.equal(v.list()[0].replyTo, parent)
+  v.applyOps(OTHER, [op('child', '2', { text: 'edited', replyTo: parent.replace('/3n2bgzhi4hp2a/', '/another/'), editedAt })])
+  assert.equal(v.list()[0].text, 'edited')
+  assert.equal(v.list()[0].replyTo, null)
+  assert.equal(v.list()[0].editedAt, editedAt)
+  v.applyOps(OTHER, [op('child', '3', null, { cid: null })])
+  assert.deepEqual(v.list(), [])
+})
+
+test('message mutations use the signed-in repo and edits preserve original fields', async () => {
+  const calls = []
+  const original = {
+    $type: 'com.example.waystation.message',
+    text: 'original',
+    createdAt: '2026-11-14T10:00:00.000Z',
+    replyTo: `${SPACE}/${OTHER}/com.example.waystation.message/parent`,
+  }
+  const session = {
+    did: OWNER,
+    async fetchHandler(path, { body }) {
+      calls.push({ path, body: body && JSON.parse(body) })
+      return Response.json(path.includes('.getRecord?') ? { value: original } : {})
+    },
+  }
+  const space = parseSpaceUri(SPACE)
+  await postMessage(session, space, 'reply', null, original.replyTo)
+  assert.equal(calls[0].body.record.replyTo, original.replyTo)
+  assert.equal(await editMessage(session, space, 'message', 'changed'), true)
+  const update = calls[2].body
+  assert.equal(update.repo, OWNER)
+  assert.equal(update.rkey, 'message')
+  assert.deepEqual({ ...update.record, editedAt: undefined }, { ...original, text: 'changed', editedAt: undefined })
+  assert.ok(Date.parse(update.record.editedAt))
+  await deleteMessage(session, space, 'message')
+  assert.deepEqual(calls[3].body, { space: SPACE, repo: OWNER, collection: original.$type, rkey: 'message' })
 })
 
 test('verified repo pulls restore history, apply changes, and discard removed repos', async () => {

@@ -116,8 +116,11 @@
     <section id="chat" hidden>
       <div class="chat-head">
         <h2 id="chat-name"></h2>
-        <button id="members-toggle" type="button" class="link" hidden>Members</button>
-        <button id="leave-space" type="button" class="link" hidden>Leave space</button>
+        <div class="chat-controls">
+          <button id="rename-space" type="button" class="link" hidden>Rename</button>
+          <button id="members-toggle" type="button" class="link" hidden>Members</button>
+          <button id="leave-space" type="button" class="link" hidden>Leave space</button>
+        </div>
       </div>
       <div id="members" class="card" hidden>
         <ul id="member-list"></ul>
@@ -127,11 +130,20 @@
         </form>
         <p class="small">Invite link (share with members you added):</p>
         <div class="invite"><input id="invite-link" readonly><button id="copy-invite" type="button">Copy</button></div>
+        <section id="space-blocks" hidden>
+          <h3>Blocked from rejoining</h3>
+          <ul id="block-list"></ul>
+        </section>
         <p><button id="delete-space" type="button" class="link">Delete space</button></p>
       </div>
       <p id="chat-warning" class="small warn" hidden></p>
+      <input id="search-messages" type="search" placeholder="Search loaded messages" aria-label="Search loaded messages">
       <ol id="messages"></ol>
       <form id="post-form">
+        <div id="reply-draft" class="reply-context" hidden>
+          <span id="reply-draft-label"></span>
+          <button id="cancel-reply" type="button" class="link">Cancel reply</button>
+        </div>
         <textarea id="post-text" rows="2" placeholder="Write a message" aria-describedby="send-hint"></textarea>
         <div id="file-preview" class="file-preview" hidden><img id="file-preview-img" alt="Image to send"></div>
         <div class="post-row">
@@ -150,6 +162,15 @@
         </div>
         <p id="post-note" class="small" aria-live="polite"></p>
       </form>
+      <dialog id="edit-message-dialog">
+        <form id="edit-message-form">
+          <h2>Edit message</h2>
+          <textarea id="edit-message-text" rows="4" aria-label="Message text"></textarea>
+          <p id="edit-message-error" class="small warn" role="status"></p>
+          <button id="cancel-edit-message" type="button">Cancel</button>
+          <button id="save-edit-message" type="submit">Save</button>
+        </form>
+      </dialog>
     </section>
     <aside id="active" class="card" hidden aria-labelledby="active-head">
       <h2 id="active-head">Active</h2>

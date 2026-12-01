@@ -17,6 +17,8 @@
             "description": "Message text. May be empty when an attachment is present."
           },
           "attachment": { "type": "ref", "ref": "#attachment" },
+          "replyTo": { "type": "string", "format": "at-uri", "description": "Canonical URI of the message being replied to in this space." },
+          "editedAt": { "type": "string", "format": "datetime" },
           "createdAt": { "type": "string", "format": "datetime" }
         }
       }

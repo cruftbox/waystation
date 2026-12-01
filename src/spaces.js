@@ -134,17 +134,19 @@ function messageUri(space, repo, rkey) {
   return SpaceRef.parse(space.uri).recordUri(repo, config.messageCollection, rkey).toString()
 }
 
-// { subject, emoji } from a reaction record, or null. The subject must be a
-// Waystation message URI; the emoji must be in the palette.
-export function reactionFromRecord(value, space) {
-  if (!value || typeof value !== 'object') return null
-  const emoji = paletteEmoji(value.emoji)
-  const subject = typeof value.subject === 'string' ? value.subject : ''
-  if (!emoji || !isSpaceAtUriString(subject)) return null
+export function parseMessageRef(space, subject) {
+  if (typeof subject !== 'string' || !isSpaceAtUriString(subject)) return null
   const record = new AtUri(subject)
   if (!record.authorDid || !record.rkey || record.collection !== config.messageCollection) return null
   if (SpaceRef.for(subject).toString() !== space.uri) return null
   if (messageUri(space, record.authorDid, record.rkey) !== subject) return null
+  return { author: record.authorDid, rkey: record.rkey }
+}
+
+export function reactionFromRecord(value, space) {
+  const emoji = paletteEmoji(value?.emoji)
+  const subject = value?.subject
+  if (!emoji || !parseMessageRef(space, subject)) return null
   return { subject, emoji }
 }
 
@@ -303,7 +305,10 @@ export class SpaceView {
         continue
       }
       const m = messageFromRecord(op.value)
-      if (!m) continue
+      if (!m) {
+        changed = this.messages.delete(key) || changed
+        continue
+      }
       // createdAt is author-supplied. Clamp future dates to the time seen,
       // so a writer cannot pin messages to the end of the list.
       const seenAt = new Date().toISOString()
@@ -315,6 +320,8 @@ export class SpaceView {
         rkey: op.rkey,
         text: m.text,
         attachment: m.attachment,
+        replyTo: parseMessageRef(this.space, op.value.replyTo) ? op.value.replyTo : null,
+        editedAt: cleanDate(op.value.editedAt),
         createdAt,
       })
       changed = true
@@ -472,8 +479,9 @@ export class SpaceView {
 
 // attachment: { blob, name, thumb?, width?, height? } where blob and thumb
 // are refs returned by uploadBlob.
-export async function postMessage(session, space, text, attachment = null) {
+export async function postMessage(session, space, text, attachment = null, replyTo = null) {
   const record = { $type: config.messageCollection, text, createdAt: new Date().toISOString() }
+  if (replyTo) record.replyTo = replyTo
   if (attachment) {
     record.attachment = { file: attachment.blob, name: attachment.name }
     if (attachment.thumb) record.attachment.thumb = attachment.thumb
@@ -484,6 +492,23 @@ export async function postMessage(session, space, text, attachment = null) {
   }
   return asUser(session, 'com.atproto.space.createRecord', {
     body: { space: space.uri, repo: session.did, collection: config.messageCollection, record },
+  })
+}
+
+export async function editMessage(session, space, rkey, text) {
+  const ref = { space: space.uri, repo: session.did, collection: config.messageCollection, rkey }
+  const { value } = await asUser(session, 'com.atproto.space.getRecord', { query: ref })
+  if (value?.$type !== config.messageCollection) throw new XrpcError('com.atproto.space.getRecord', 404, { error: 'RecordNotFound' })
+  if (!text && !attachmentFromRecord(value.attachment)) return false
+  await asUser(session, 'com.atproto.space.putRecord', {
+    body: { ...ref, record: { ...value, text, editedAt: new Date().toISOString() } },
+  })
+  return true
+}
+
+export async function deleteMessage(session, space, rkey) {
+  await asUser(session, 'com.atproto.space.deleteRecord', {
+    body: { space: space.uri, repo: session.did, collection: config.messageCollection, rkey },
   })
 }
 

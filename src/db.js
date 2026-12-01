@@ -40,6 +40,16 @@ export function openDb(path) {
       did TEXT NOT NULL, uri TEXT NOT NULL, name TEXT NOT NULL, opened INTEGER NOT NULL,
       PRIMARY KEY (did, uri)
     );
+    CREATE TABLE IF NOT EXISTS space_read (
+      did TEXT NOT NULL, uri TEXT NOT NULL, position TEXT NOT NULL,
+      PRIMARY KEY (did, uri)
+    );
+    CREATE INDEX IF NOT EXISTS space_read_uri ON space_read(uri);
+    CREATE TABLE IF NOT EXISTS space_block (
+      uri TEXT NOT NULL REFERENCES space(uri) ON DELETE CASCADE,
+      did TEXT NOT NULL,
+      PRIMARY KEY (uri, did)
+    );
   `)
   // host: the sign-in that created this web session granted manage scope.
   const cols = db.prepare('PRAGMA table_info(web_session)').all().map((c) => c.name)

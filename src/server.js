@@ -11,7 +11,8 @@ import { makeOAuthClient, clientMetadata, scopes, callbackPath, canUpload, canRe
 import { readGroup, changeGroupMembership, validGroupInvite } from './groups.js'
 import { resolveHandle, displayHandle, isDid, sweepCaches } from './identity.js'
 import {
-  SpaceView, XrpcError, parseSpaceUri, postMessage, uploadBlob, addReaction, deleteReaction, paletteEmoji, REACTION_EMOJI, createSpace, deleteSpace, listMembers, addMember, removeMember,
+  SpaceView, XrpcError, parseSpaceUri, parseMessageRef, postMessage, editMessage, deleteMessage,
+  uploadBlob, addReaction, deleteReaction, paletteEmoji, REACTION_EMOJI, createSpace, deleteSpace, listMembers, addMember, removeMember,
 } from './spaces.js'
 import { sniffMime, maxBytesFor, maxFileBytes, cleanFileName, isImage, contentDisposition, THUMB_TYPES, MAX_DIMENSION } from './files.js'
 import { RateLimiter, RateLimitError } from './ratelimit.js'
@@ -281,6 +282,7 @@ const q = {
   spaceByInvite: db.prepare('SELECT uri, name FROM space WHERE invite_code = ?'),
   setInvite: db.prepare('UPDATE OR IGNORE space SET invite_code = ? WHERE uri = ? AND invite_code IS NULL'),
   spacePut: db.prepare('INSERT OR IGNORE INTO space (uri, owner_did, name, created, open_join) VALUES (?, ?, ?, ?, ?)'),
+  spaceRename: db.prepare('UPDATE space SET name = ? WHERE uri = ? AND owner_did = ?'),
   spacesOwned: db.prepare('SELECT uri, name FROM space WHERE owner_did = ? ORDER BY created'),
   spacesOwnedCount: db.prepare('SELECT COUNT(*) AS n FROM space WHERE owner_did = ?'),
   memberPut: db.prepare('INSERT OR REPLACE INTO space_member (uri, did, handle, added) VALUES (?, ?, ?, ?)'),
@@ -288,10 +290,18 @@ const q = {
   spacesMember: db.prepare(`SELECT s.uri, s.name, s.owner_did FROM space_member m JOIN space s ON s.uri = m.uri
                             WHERE m.did = ? ORDER BY s.created`),
   openedPut: db.prepare('INSERT OR REPLACE INTO opened_space (did, uri, name, opened) VALUES (?, ?, ?, ?)'),
-  openedList: db.prepare('SELECT uri, name FROM opened_space WHERE did = ? ORDER BY opened DESC'),
+  openedList: db.prepare(`SELECT o.uri, COALESCE(s.name, o.name) AS name FROM opened_space o
+    LEFT JOIN space s ON s.uri = o.uri WHERE o.did = ? ORDER BY o.opened DESC`),
   openedDel: db.prepare('DELETE FROM opened_space WHERE did = ? AND uri = ?'),
   openedTrim: db.prepare(`DELETE FROM opened_space WHERE did = ? AND uri NOT IN
     (SELECT uri FROM opened_space WHERE did = ? ORDER BY opened DESC LIMIT 50)`),
+  readPosition: db.prepare('SELECT position FROM space_read WHERE did = ? AND uri = ?'),
+  readPut: db.prepare(`INSERT INTO space_read (did, uri, position) VALUES (?, ?, ?)
+    ON CONFLICT(did, uri) DO UPDATE SET position = max(space_read.position, excluded.position)`),
+  blocks: db.prepare('SELECT did FROM space_block WHERE uri = ? ORDER BY did'),
+  blocked: db.prepare('SELECT 1 FROM space_block WHERE uri = ? AND did = ?'),
+  block: db.prepare('INSERT OR IGNORE INTO space_block (uri, did) VALUES (?, ?)'),
+  unblock: db.prepare('DELETE FROM space_block WHERE uri = ? AND did = ?'),
 }
 
 function cleanName(s) {
@@ -304,6 +314,7 @@ function forgetSpace(uri) {
   db.prepare('DELETE FROM space_member WHERE uri = ?').run(uri)
   db.prepare('DELETE FROM opened_space WHERE uri = ?').run(uri)
   db.prepare('DELETE FROM space WHERE uri = ?').run(uri)
+  db.prepare('DELETE FROM space_read WHERE uri = ?').run(uri)
   for (const [key, view] of views) if (view.space.uri === uri) views.delete(key)
 }
 
@@ -315,6 +326,7 @@ function spaceName(uri) {
 
 const MAX_MEMBERS = 50
 const changingMembership = new Set()
+const changingMessages = new Set()
 const views = new Map() // `${did} ${uri}` -> SpaceView
 const MAX_VIEWS = 300
 
@@ -379,6 +391,27 @@ function inviteLink(uri, name) {
 function roomFromShortInvite(path) {
   const code = /^\/i\/([A-Za-z0-9_-]{8})$/.exec(path)?.[1]
   return code ? q.spaceByInvite.get(code) : undefined
+}
+
+function messagePosition(message) {
+  return `${message.createdAt} ${message.author} ${message.rkey}`
+}
+
+function replyTarget(view, input) {
+  if (input == null || input === '') return null
+  const ref = parseMessageRef(view.space, input)
+  if (!ref || !view.messages.has(`${ref.author}/${ref.rkey}`)) {
+    throw new HttpError(404, 'MessageNotFound', 'That message is no longer available in this space.')
+  }
+  return input
+}
+
+function messageText(input) {
+  const text = String(input ?? '').replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim()
+  if ([...text].length > config.maxMessageLength) {
+    throw new HttpError(400, 'TooLong', `Messages are limited to ${config.maxMessageLength} characters.`)
+  }
+  return text
 }
 
 async function withHandles(dids) {
@@ -611,6 +644,18 @@ async function route(req, res) {
     return send(res, 200, { uri, name, invite: inviteLink(uri, name) })
   }
 
+  if (method === 'PATCH' && path === '/api/space') {
+    const body = await readJson(req)
+    const space = spaceFromInput(body.uri)
+    await requireOwnerScope(session, ws)
+    limiter.hit(`manage:${did}`, config.manageActionsPerMinute)
+    if (space.authority !== did) throw new HttpError(403, 'NotOwner')
+    const name = cleanName(body.name)
+    if (!name) throw new HttpError(400, 'NameRequired', 'Give the space a name.')
+    if (!q.spaceRename.run(name, space.uri, did).changes) throw new HttpError(404, 'SpaceNotFound')
+    return send(res, 200, { name })
+  }
+
   if (method === 'POST' && path === '/api/spaces/open') {
     const body = await readJson(req)
     const input = String(body.invite ?? '').trim()
@@ -630,6 +675,7 @@ async function route(req, res) {
       const room = q.spaceGet.get(space.uri)
       if (room?.open_join && room.owner_did === space.authority && did !== space.authority
         && explain(err).code === 'NoAccess' && !['SpaceDeleted', 'AppNotAuthorized'].includes(err.error)) {
+        if (q.blocked.get(space.uri, did)) throw new HttpError(403, 'JoinBlocked', 'The host has blocked your account from joining this space.')
         // A PDS can report SpaceNotFound to a viewer without membership.
         return send(res, 200, { joinRequired: true, uri: space.uri, name: room.name })
       }
@@ -652,6 +698,7 @@ async function route(req, res) {
     if (changingMembership.has(space.uri)) throw new HttpError(409, 'JoinBusy', 'Membership is being updated. Try again shortly.')
     changingMembership.add(space.uri)
     try {
+      if (q.blocked.get(space.uri, did)) throw new HttpError(403, 'JoinBlocked', 'The host has blocked your account from joining this space.')
       const owner = await restoreSpaceOwner(space, 'JoinUnavailable',
         'The host needs to sign in with hosting permissions before new members can join.')
       const members = await listMembers(owner, space)
@@ -700,6 +747,17 @@ async function route(req, res) {
     return send(res, 200, { ok: true })
   }
 
+  if (method === 'POST' && path === '/api/space/read') {
+    const body = await readJson(req)
+    const space = spaceFromInput(body.uri)
+    const ref = parseMessageRef(space, body.message)
+    const view = views.get(`${did} ${space.uri}`)
+    const message = ref && view?.messages.get(`${ref.author}/${ref.rkey}`)
+    if (!message) throw new HttpError(404, 'MessageNotFound')
+    q.readPut.run(did, space.uri, messagePosition(message))
+    return send(res, 200, { ok: true })
+  }
+
   if (method === 'DELETE' && path === '/api/space') {
     const body = await readJson(req)
     const space = spaceFromInput(body.uri)
@@ -720,6 +778,9 @@ async function route(req, res) {
 
   if (method === 'GET' && path === '/api/space') {
     const space = spaceFromInput(url.searchParams.get('uri'))
+    const activityOnly = url.searchParams.get('activity') === '1'
+    const readThrough = q.readPosition.get(did, space.uri)?.position ?? null
+    if (activityOnly && !readThrough) return send(res, 200, { unread: false })
     const view = viewFor(session, space)
     try {
       await view.sync()
@@ -733,17 +794,23 @@ async function route(req, res) {
     }
     const since = Number(url.searchParams.get('v') ?? -1)
     const dir = q.spaceGet.get(space.uri)
+    const messages = view.list()
+    const latestUnread = messages.findLast((message) => message.author !== did)
+    const unread = Boolean(readThrough && latestUnread && messagePosition(latestUnread) > readThrough)
+    if (activityOnly) return send(res, 200, { unread })
     const base = {
       uri: space.uri,
       name: dir?.name ?? null,
       isOwner: space.authority === did,
       canLeave: dir?.owner_did === space.authority && space.authority !== did,
+      canRename: dir?.owner_did === did && ws.host,
+      readThrough,
+      unread,
       version: view.version,
       warning: view.error ? 'Some messages could not be read; retrying.'
         : view.tooManyWriters ? 'This space has more writers than Waystation shows; some are not displayed.' : null,
     }
     if (since === view.version) return send(res, 200, { ...base, unchanged: true })
-    const messages = view.list()
     const reactions = view.reactionSummary()
     const reactors = [...reactions.values()].flatMap((list) => list.flatMap((r) => r.authors.slice(0, MAX_REACTOR_NAMES)))
     // Active members: every current writer, meaning anyone who has posted
@@ -761,6 +828,9 @@ async function route(req, res) {
         mine: m.author === did,
         text: m.text,
         createdAt: m.createdAt,
+        position: messagePosition(m),
+        replyTo: m.replyTo,
+        editedAt: m.editedAt,
         reactions: (reactions.get(m.uri) ?? []).map((r) => ({
           emoji: r.emoji,
           count: r.authors.length,
@@ -842,10 +912,7 @@ async function route(req, res) {
     return withSlot('upload', MAX_UPLOADS_IN_FLIGHT, async () => {
       const form = await readForm(req)
       const space = spaceFromInput(form.get('uri'))
-      const text = String(form.get('text') ?? '').replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim()
-      if ([...text].length > config.maxMessageLength) {
-        throw new HttpError(400, 'TooLong', `Messages are limited to ${config.maxMessageLength} characters.`)
-      }
+      const text = messageText(form.get('text'))
       const file = form.get('file')
       if (!file || typeof file === 'string') throw new HttpError(400, 'NoFile', 'Choose a file to attach.')
       const bytes = Buffer.from(await file.arrayBuffer())
@@ -858,11 +925,13 @@ async function route(req, res) {
       const v = viewFor(session, space)
       v.cred = null
       await v.credential()
+      if (form.get('replyTo')) await v.sync()
+      const replyTo = replyTarget(v, form.get('replyTo'))
       const blob = await uploadBlob(session, bytes, mime)
       const attachment = { blob, name }
       if (extra?.thumb) attachment.thumb = await uploadBlob(session, extra.thumb.bytes, extra.thumb.mime)
       if (extra?.width) Object.assign(attachment, { width: extra.width, height: extra.height })
-      const out = await postMessage(session, space, text, attachment)
+      const out = await postMessage(session, space, text, attachment, replyTo)
       v.lastSync = 0
       log('file posted', did, space.uri, mime, bytes.length, attachment.thumb ? `thumb ${extra.thumb.bytes.length}` : 'no thumb')
       return send(res, 200, { uri: out.uri })
@@ -907,20 +976,43 @@ async function route(req, res) {
     limiter.hit(`post:${did}`, config.postsPerMinute)
     const body = await readJson(req)
     const space = spaceFromInput(body.uri)
-    const text = String(body.text ?? '').replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim()
+    const text = messageText(body.text)
     if (!text) throw new HttpError(400, 'EmptyMessage')
-    if ([...text].length > config.maxMessageLength) {
-      throw new HttpError(400, 'TooLong', `Messages are limited to ${config.maxMessageLength} characters.`)
-    }
     // Writes into one's own repo are not gated by membership, so check it
     // with a fresh credential (a cached one outlives removal).
     const v = viewFor(session, space)
     v.cred = null
     await v.credential()
-    const out = await postMessage(session, space, text)
-    const view = views.get(`${did} ${space.uri}`)
-    if (view) view.lastSync = 0 // next poll syncs at once
+    if (body.replyTo) await v.sync()
+    const out = await postMessage(session, space, text, null, replyTarget(v, body.replyTo))
+    v.lastSync = 0
     return send(res, 200, { uri: out.uri })
+  }
+
+  if (path === '/api/space/message' && (method === 'PATCH' || method === 'DELETE')) {
+    limiter.hit(`post:${did}`, config.postsPerMinute)
+    const body = await readJson(req)
+    const space = spaceFromInput(body.uri)
+    const ref = parseMessageRef(space, body.message)
+    if (!ref || ref.author !== did) throw new HttpError(403, 'NotAuthor', 'You can only change your own messages.')
+    if (changingMessages.has(body.message)) throw new HttpError(409, 'MessageBusy', 'This message is being changed. Try again shortly.')
+    changingMessages.add(body.message)
+    try {
+      const v = viewFor(session, space)
+      v.cred = null
+      await v.credential()
+      if (method === 'PATCH') {
+        if (!await editMessage(session, space, ref.rkey, messageText(body.text))) {
+          throw new HttpError(400, 'EmptyMessage', 'A message needs text or an attachment.')
+        }
+      } else {
+        await deleteMessage(session, space, ref.rkey)
+      }
+      v.lastSync = 0
+      return send(res, 200, { ok: true })
+    } finally {
+      changingMessages.delete(body.message)
+    }
   }
 
   if (path === '/api/space/members') {
@@ -930,10 +1022,14 @@ async function route(req, res) {
 
     if (method === 'GET') {
       const members = (await listMembers(session, space)).filter((m) => m.did !== did)
-      const handles = await withHandles(members.map((m) => m.did))
+      const room = q.spaceGet.get(space.uri)
+      const blocked = room?.open_join ? q.blocks.all(space.uri) : []
+      const handles = await withHandles([...members, ...blocked].map((m) => m.did))
       return send(res, 200, {
         members: members.map((m) => ({ did: m.did, handle: handles[m.did] })),
-        invite: q.spaceGet.get(space.uri) ? inviteLink(space.uri) : null,
+        blocked: blocked.map((m) => ({ did: m.did, handle: handles[m.did] })),
+        openJoin: Boolean(room?.open_join),
+        invite: room ? inviteLink(space.uri) : null,
       })
     }
 
@@ -947,21 +1043,45 @@ async function route(req, res) {
         throw new HttpError(400, 'UnknownHandle', `Could not find ${String(body.handle).slice(0, 100)}.`)
       }
       if (memberDid === did) throw new HttpError(400, 'Self', 'You already own this space.')
-      if ((await listMembers(session, space)).length >= MAX_MEMBERS) {
-        throw new HttpError(429, 'TooManyMembers', `Waystation spaces are limited to ${MAX_MEMBERS} members.`)
+      if (changingMembership.has(space.uri)) throw new HttpError(409, 'MembershipBusy', 'Membership is being updated. Try again shortly.')
+      changingMembership.add(space.uri)
+      try {
+        if (q.blocked.get(space.uri, memberDid)) throw new HttpError(409, 'JoinBlocked', 'Unblock this account before adding it.')
+        if ((await listMembers(session, space)).length >= MAX_MEMBERS) {
+          throw new HttpError(429, 'TooManyMembers', `Waystation spaces are limited to ${MAX_MEMBERS} members.`)
+        }
+        await addMember(session, space, memberDid)
+        const handle = await displayHandle(memberDid)
+        if (q.spaceGet.get(space.uri)) q.memberPut.run(space.uri, memberDid, handle, Date.now())
+        log('member added', space.uri, memberDid)
+        return send(res, 200, { did: memberDid, handle })
+      } finally {
+        changingMembership.delete(space.uri)
       }
-      await addMember(session, space, memberDid)
-      if (q.spaceGet.get(space.uri)) q.memberPut.run(space.uri, memberDid, await displayHandle(memberDid), Date.now())
-      log('member added', space.uri, memberDid)
-      return send(res, 200, { did: memberDid, handle: await displayHandle(memberDid) })
     }
-    if (method === 'POST' && body.action === 'remove') {
+    if (method === 'POST' && ['remove', 'block', 'unblock'].includes(body.action)) {
       if (!isDid(body.did)) throw new HttpError(400, 'BadDid')
-      await removeMember(session, space, body.did)
-      q.memberDel.run(space.uri, body.did)
-      views.delete(`${body.did} ${space.uri}`)
-      log('member removed', space.uri, body.did)
-      return send(res, 200, { ok: true })
+      if (body.did === did) throw new HttpError(400, 'Self', 'You own this space.')
+      if (body.action !== 'remove' && !q.spaceGet.get(space.uri)?.open_join) {
+        throw new HttpError(403, 'BlockUnavailable', 'Rejoin blocks are available for public Waystation spaces.')
+      }
+      if (changingMembership.has(space.uri)) throw new HttpError(409, 'MembershipBusy', 'Membership is being updated. Try again shortly.')
+      changingMembership.add(space.uri)
+      try {
+        if (body.action === 'unblock') {
+          q.unblock.run(space.uri, body.did)
+        } else {
+          await removeMember(session, space, body.did)
+          if (body.action === 'block' && q.spaceGet.get(space.uri)) q.block.run(space.uri, body.did)
+          q.memberDel.run(space.uri, body.did)
+          q.openedDel.run(body.did, space.uri)
+          views.delete(`${body.did} ${space.uri}`)
+          log('member removed', space.uri, body.did)
+        }
+        return send(res, 200, { ok: true })
+      } finally {
+        changingMembership.delete(space.uri)
+      }
     }
   }
 

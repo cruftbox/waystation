@@ -7,6 +7,11 @@ const GROUP_MS = 5 * 60 * 1000
 
 let me = null
 let current = null // { uri, name, isOwner, version }
+const unreadSpaces = new Set()
+let listedSpaces = []
+let activityIndex = 0
+let checkingActivity = false
+let editingMessage = null
 let pollTimer = null
 let openedGroup = null
 
@@ -59,7 +64,9 @@ function shortTime(iso) {
 
 function showSignedOut() {
   me = null
-  stopPolling()
+  closeSpace()
+  unreadSpaces.clear()
+  listedSpaces = []
   $('group-rooms').replaceChildren()
   $('group-status').textContent = ''
   $('group-did').value = ''
@@ -108,6 +115,9 @@ function spaceItem(s, sub) {
   const b = el('button', s.name || 'Unnamed space', 'space')
   b.type = 'button'
   b.dataset.uri = s.uri
+  const marker = el('span', ' · Unread', 'unread-marker')
+  marker.hidden = !unreadSpaces.has(s.uri)
+  b.append(marker)
   b.addEventListener('click', () => openSpace(s.uri, s.name))
   li.append(b)
   if (sub) li.append(el('span', sub, 'small'))
@@ -117,6 +127,8 @@ function spaceItem(s, sub) {
 
 async function loadSpaces() {
   const data = await api('/api/spaces')
+  listedSpaces = [...data.owned, ...data.member, ...data.opened].map((space) => space.uri)
+  for (const uri of unreadSpaces) if (!listedSpaces.includes(uri)) unreadSpaces.delete(uri)
   const owned = $('owned')
   owned.replaceChildren(...data.owned.map((s) => spaceItem(s)))
   if (!data.owned.length) owned.append(el('li', 'None', 'small'))
@@ -128,6 +140,30 @@ async function loadSpaces() {
   if (!data.opened.length) opened.append(el('li', 'None', 'small'))
   return data
 }
+
+function setUnread(uri, unread) {
+  if (unread) unreadSpaces.add(uri)
+  else unreadSpaces.delete(uri)
+  for (const button of document.querySelectorAll('#sidebar button.space')) {
+    if (button.dataset.uri === uri) button.querySelector('.unread-marker').hidden = !unread
+  }
+}
+
+setInterval(async () => {
+  if (!me?.signedIn || document.hidden || checkingActivity || !listedSpaces.length) return
+  const uri = listedSpaces[activityIndex++ % listedSpaces.length]
+  if (uri === current?.uri) return
+  const viewer = me
+  checkingActivity = true
+  try {
+    const data = await api(`/api/space?${new URLSearchParams({ uri, activity: '1' })}`)
+    if (viewer === me && current?.uri !== uri) setUnread(uri, data.unread)
+  } catch {
+    setUnread(uri, false)
+  } finally {
+    checkingActivity = false
+  }
+}, 8000)
 
 $('group-form').addEventListener('submit', async (ev) => {
   ev.preventDefault()
@@ -267,7 +303,9 @@ async function openInvite(invite, name) {
 async function openSpace(uri, name) {
   flash()
   stopPolling()
-  current = { uri, name, version: -1, isOwner: false }
+  current = { uri, name, version: -1, isOwner: false, messages: [], reply: null }
+  $('search-messages').value = ''
+  $('reply-draft').hidden = true
   fileNodes.clear()
   $('empty').hidden = true
   $('chat').hidden = false
@@ -280,6 +318,7 @@ async function openSpace(uri, name) {
   $('members').hidden = true
   $('members-toggle').hidden = true
   $('leave-space').hidden = true
+  $('rename-space').hidden = true
   $('invite-link').value = ''
   $('chat-warning').hidden = true
   for (const b of document.querySelectorAll('#sidebar button.space')) b.classList.remove('active')
@@ -297,14 +336,23 @@ async function poll() {
     current.isOwner = data.isOwner
     $('members-toggle').hidden = !data.isOwner
     $('leave-space').hidden = !data.canLeave
-    if (data.name) $('chat-name').textContent = data.name
+    $('rename-space').hidden = !data.canRename
+    if (data.name) {
+      space.name = data.name
+      $('chat-name').textContent = data.name
+    }
+    setUnread(uri, data.unread)
     $('chat-warning').textContent = data.warning ?? ''
     $('chat-warning').hidden = !data.warning
     if (!data.unchanged) {
+      const first = space.version === -1
       current.version = data.version
-      renderMessages(data.messages)
+      space.messages = data.messages
+      if (first) space.dividerAfter = data.readThrough
+      renderMessages(space.messages, first)
       renderActive(data.active ?? [])
     }
+    void markRoomRead()
   } catch (err) {
     if (current !== space) return
     flash(err.message)
@@ -320,10 +368,34 @@ async function poll() {
 function closeSpace() {
   stopPolling()
   current = null
+  $('reply-draft').hidden = true
   $('chat').hidden = true
   $('active').hidden = true
   $('empty').hidden = false
 }
+
+async function markRoomRead() {
+  const space = current
+  const latest = space?.messages.at(-1)
+  const list = $('messages')
+  if (!latest || document.hidden || $('search-messages').value.trim() || space.readPending
+    || space.markedThrough === latest.position || list.scrollHeight - list.scrollTop - list.clientHeight >= 40) return
+  space.readPending = true
+  try {
+    await api('/api/space/read', { method: 'POST', body: { uri: space.uri, message: latest.uri } })
+    space.markedThrough = latest.position
+    if (space === current && space.messages.at(-1)?.position === latest.position) setUnread(space.uri, false)
+  } catch {
+    // Retry on the next poll or scroll.
+  } finally {
+    space.readPending = false
+  }
+}
+
+$('messages').addEventListener('scroll', markRoomRead, { passive: true })
+$('search-messages').addEventListener('input', () => {
+  if (current) renderMessages(current.messages)
+})
 
 function schedulePoll() {
   stopPolling()
@@ -394,23 +466,29 @@ function renderMessageText(text) {
   return body
 }
 
-function renderMessages(messages) {
+function renderMessages(messages, first = false) {
   const list = $('messages')
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40
-  if (!messages.length) {
-    list.replaceChildren(el('li', 'No messages yet.', 'small empty-state'))
+  const query = $('search-messages').value.trim().toLowerCase()
+  const visible = query ? messages.filter((m) => [m.author, m.text, m.file?.name].some((value) =>
+    value?.toLowerCase().includes(query))) : messages
+  if (!visible.length) {
+    list.replaceChildren(el('li', query ? 'No matching messages.' : 'No messages yet.', 'small empty-state'))
     fileNodes.clear()
     return
   }
   const used = new Set()
+  const byUri = new Map(messages.map((message) => [message.uri, message]))
+  const dividerIndex = query || !current.dividerAfter ? -1 : visible.findIndex((m) => !m.mine && m.position > current.dividerAfter)
   let prev = null
-  list.replaceChildren(...messages.map((m) => {
+  const items = visible.map((m, i) => {
     // A message from the same author within GROUP_MS of the one before
     // continues that run: no name, and the time shows on hover.
-    const cont = prev && prev.author === m.author
+    const cont = i !== dividerIndex && prev && prev.author === m.author
       && Math.abs(Date.parse(m.createdAt) - Date.parse(prev.createdAt)) < GROUP_MS
     prev = m
     const li = el('li', undefined, ['msg', m.mine && 'mine', cont && 'cont'].filter(Boolean).join(' '))
+    li.dataset.message = m.uri
     const time = el('time', shortTime(m.createdAt), cont ? 'small cont-time' : 'small')
     time.dateTime = m.createdAt
     if (cont) {
@@ -420,14 +498,91 @@ function renderMessages(messages) {
       head.append(el('span', m.author, 'author'), time)
       li.append(head)
     }
+    if (m.replyTo) {
+      const target = byUri.get(m.replyTo)
+      const context = el('div', target ? messageExcerpt(target) : 'Original message unavailable', 'reply-context small')
+      li.append(context)
+    }
     if (m.text) li.append(renderMessageText(m.text))
     if (m.file) li.append(cachedFileElement(m, used))
+    if (m.editedAt) li.append(el('span', 'Edited', 'small'))
     li.append(reactionRow(m))
+    li.append(messageActions(m))
     return li
-  }))
+  })
+  let divider
+  if (dividerIndex >= 0) {
+    divider = el('li', 'New messages', 'unread-divider small')
+    items.splice(dividerIndex, 0, divider)
+  }
+  list.replaceChildren(...items)
   for (const k of [...fileNodes.keys()]) if (!used.has(k)) fileNodes.delete(k)
-  if (atBottom || current.version <= 1) list.scrollTop = list.scrollHeight
+  if (first && divider) list.scrollTop += divider.getBoundingClientRect().top - list.getBoundingClientRect().top
+  else if (atBottom || first) list.scrollTop = list.scrollHeight
 }
+
+function messageExcerpt(message) {
+  const text = message.text || message.file?.name || 'Attachment'
+  return `${message.author}: ${[...text].slice(0, 100).join('')}`
+}
+
+function messageActions(message) {
+  const row = el('div', undefined, 'message-actions')
+  const button = (label, action) => {
+    const node = el('button', label, 'link small')
+    node.type = 'button'
+    node.addEventListener('click', action)
+    row.append(node)
+  }
+  button('Reply', () => {
+    current.reply = message
+    $('reply-draft-label').textContent = `Replying to ${messageExcerpt(message)}`
+    $('reply-draft').hidden = false
+    $('post-text').focus()
+  })
+  if (message.mine) {
+    button('Edit', () => {
+      editingMessage = { space: current, message }
+      $('edit-message-text').value = message.text
+      $('edit-message-error').textContent = ''
+      $('edit-message-dialog').showModal()
+      $('edit-message-text').focus()
+    })
+    button('Delete', async () => {
+      const space = current
+      if (!confirm('Delete this message?')) return
+      try {
+        await api('/api/space/message', { method: 'DELETE', body: { uri: space.uri, message: message.uri } })
+        if (current === space) await poll()
+      } catch (err) { flash(err.message) }
+    })
+  }
+  return row
+}
+
+$('cancel-reply').addEventListener('click', () => {
+  if (current) current.reply = null
+  $('reply-draft').hidden = true
+})
+$('cancel-edit-message').addEventListener('click', () => $('edit-message-dialog').close())
+$('edit-message-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault()
+  const { space, message } = editingMessage
+  const button = $('save-edit-message')
+  if (button.disabled) return
+  button.disabled = true
+  try {
+    await api('/api/space/message', {
+      method: 'PATCH', body: { uri: space.uri, message: message.uri, text: $('edit-message-text').value },
+    })
+    $('edit-message-dialog').close()
+    if (current === space) await poll()
+  } catch (err) {
+    $('edit-message-error').textContent = err.message
+  } finally {
+    button.disabled = false
+  }
+})
 
 // ---------- reactions ----------
 
@@ -741,10 +896,11 @@ async function makeThumb(file) {
   }
 }
 
-async function upload(uri, text, file) {
+async function upload(uri, text, file, replyTo) {
   const form = new FormData()
   form.append('uri', uri)
   form.append('text', text)
+  if (replyTo) form.append('replyTo', replyTo)
   form.append('file', file, file.name)
   const extra = await makeThumb(file)
   if (extra?.thumb) form.append('thumb', extra.thumb, extra.thumb.type === 'image/webp' ? 'thumb.webp' : 'thumb.jpg')
@@ -794,6 +950,8 @@ $('post-text').addEventListener('keydown', (ev) => {
 $('post-form').addEventListener('submit', async (ev) => {
   ev.preventDefault()
   if (!current || sending) return
+  const space = current
+  const replyTo = space.reply?.uri
   const text = $('post-text').value.trim()
   const file = $('post-file').files[0]
   if (!text && !file) return
@@ -803,12 +961,16 @@ $('post-form').addEventListener('submit', async (ev) => {
   try {
     if (file) {
       $('post-note').textContent = `Sending ${file.name}…`
-      await upload(current.uri, text, file)
+      await upload(space.uri, text, file, replyTo)
+      if (current !== space) return
       clearFile()
       note()
     } else {
-      await api('/api/space/message', { method: 'POST', body: { uri: current.uri, text } })
+      await api('/api/space/message', { method: 'POST', body: { uri: space.uri, text, replyTo } })
+      if (current !== space) return
     }
+    space.reply = null
+    $('reply-draft').hidden = true
     $('post-text').value = ''
     await poll()
   } catch (err) {
@@ -827,6 +989,21 @@ $('members-toggle').addEventListener('click', async () => {
   if (!box.hidden) await loadMembers()
 })
 
+$('rename-space').addEventListener('click', async () => {
+  const space = current
+  if (!space) return
+  const name = prompt('New space name', space.name)
+  if (name == null || !name.trim()) return
+  try {
+    const renamed = await api('/api/space', { method: 'PATCH', body: { uri: space.uri, name } })
+    if (current === space) {
+      space.name = renamed.name
+      $('chat-name').textContent = renamed.name
+    }
+    await loadSpaces()
+  } catch (err) { flash(err.message) }
+})
+
 async function loadMembers() {
   const space = current
   if (!space) return
@@ -834,21 +1011,31 @@ async function loadMembers() {
     const data = await api(`/api/space/members?${new URLSearchParams({ uri: space.uri })}`)
     if (current !== space) return
     const list = $('member-list')
-    list.replaceChildren(...data.members.map((m) => {
-      const li = el('li', m.handle)
-      const rm = el('button', 'Remove', 'link')
-      rm.type = 'button'
-      rm.addEventListener('click', async () => {
-        if (!confirm(`Remove ${m.handle} from this space?`)) return
+    const memberAction = (member, action, label, question) => {
+      const button = el('button', label, 'link')
+      button.type = 'button'
+      button.addEventListener('click', async () => {
+        if (question && !confirm(question)) return
         try {
-          await api('/api/space/members', { method: 'POST', body: { uri: space.uri, action: 'remove', did: m.did } })
-          await loadMembers()
+          await api('/api/space/members', { method: 'POST', body: { uri: space.uri, action, did: member.did } })
+          if (current === space) await loadMembers()
         } catch (err) { flash(err.message) }
       })
-      li.append(' ', rm)
+      return button
+    }
+    list.replaceChildren(...data.members.map((m) => {
+      const li = el('li', m.handle)
+      li.append(' ', memberAction(m, 'remove', 'Remove', `Remove ${m.handle} from this space?`))
+      if (data.openJoin) li.append(' ', memberAction(m, 'block', 'Remove and block', `Remove ${m.handle} and block them from rejoining?`))
       return li
     }))
     if (!data.members.length) list.append(el('li', 'No members yet.', 'small'))
+    $('space-blocks').hidden = !data.blocked?.length
+    $('block-list').replaceChildren(...(data.blocked ?? []).map((m) => {
+      const li = el('li', m.handle)
+      li.append(' ', memberAction(m, 'unblock', 'Unblock'))
+      return li
+    }))
     if (data.invite) {
       $('invite-link').value = data.invite
     } else {
