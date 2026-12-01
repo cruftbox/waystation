@@ -59,9 +59,16 @@
       <section>
         <h2>Hosting</h2>
         <ul id="owned" class="spaces"></ul>
+      </section>
+      <section>
+        <h2>Member of</h2>
+        <ul id="member" class="spaces"></ul>
+        <p class="small">Spaces whose owner added you through Waystation.</p>
+      </section>
+      <section>
+        <h2>Create a Space</h2>
         <form id="create-form" hidden>
-          <label for="create-visibility">Who can join?</label>
-          <select id="create-visibility">
+          <select id="create-visibility" aria-label="Space visibility">
             <option value="private">Private · invitation only</option>
             <option value="public">Public · anyone with the link</option>
           </select>
@@ -69,11 +76,6 @@
           <button type="submit">Create</button>
         </form>
         <p id="host-hint" class="small" hidden>To host spaces, sign out and sign in again with "I want to host spaces" checked.</p>
-      </section>
-      <section>
-        <h2>Member of</h2>
-        <ul id="member" class="spaces"></ul>
-        <p class="small">Spaces whose owner added you through Waystation.</p>
       </section>
       <section>
         <h2>Opened by link</h2>

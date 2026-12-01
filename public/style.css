@@ -140,7 +140,7 @@ button.link { background: none; border: none; color: var(--accent); padding: 0; 
 #sidebar { width: 280px; flex-shrink: 0; display: flex; flex-direction: column; gap: 18px; }
 #sidebar form { display: flex; gap: 6px; margin-top: 6px; }
 #sidebar #create-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-#create-form label, #create-visibility { grid-column: 1 / -1; }
+#create-visibility { grid-column: 1 / -1; }
 #sidebar #group-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 #group-form label { grid-column: 1 / -1; }
 #sidebar #group-membership-form { display: grid; }
