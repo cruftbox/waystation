@@ -526,11 +526,27 @@ function messageExcerpt(message) {
   return `${message.author}: ${[...text].slice(0, 100).join('')}`
 }
 
+const messageActionPaths = {
+  Reply: 'M12 3.5c-5 0-9 3.4-9 7.7 0 2.3 1.1 4.3 3 5.8l-.8 3.5 4.2-1.9c.8.2 1.7.3 2.6.3 5 0 9-3.4 9-7.7S17 3.5 12 3.5Z',
+  Edit: 'M4 20l1.1-4.8L16.8 3.5a1.5 1.5 0 0 1 2.1 0l1.6 1.6a1.5 1.5 0 0 1 0 2.1L8.8 18.9 4 20Zm10.9-14.6 3.7 3.7',
+  Delete: 'M4 6.5h16M9 6.5V4h6v2.5M6.3 6.5l.9 13h9.6l.9-13M10 10v6m4-6v6',
+}
+
 function messageActions(message) {
   const row = el('div', undefined, 'message-actions')
   const button = (label, action) => {
-    const node = el('button', label, 'link small')
+    const node = el('button', undefined, 'message-action')
     node.type = 'button'
+    node.title = label
+    node.setAttribute('aria-label', label)
+    const ns = 'http://www.w3.org/2000/svg'
+    const icon = document.createElementNS(ns, 'svg')
+    icon.setAttribute('viewBox', '0 0 24 24')
+    icon.setAttribute('aria-hidden', 'true')
+    const path = document.createElementNS(ns, 'path')
+    path.setAttribute('d', messageActionPaths[label])
+    icon.append(path)
+    node.append(icon)
     node.addEventListener('click', action)
     row.append(node)
   }

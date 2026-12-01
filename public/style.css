@@ -156,7 +156,17 @@ button.space.active { background: var(--mine); border-color: var(--line); }
 #chat, #empty { flex: 1; min-width: 0; }
 #chat { display: flex; flex-direction: column; min-height: 0; max-height: calc(100vh - 90px); }
 .chat-head { display: flex; justify-content: space-between; align-items: baseline; }
-.chat-controls, .message-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.chat-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+.message-actions { display: flex; gap: 3px; }
+.message-action {
+  display: inline-grid; place-items: center; width: 28px; height: 28px;
+  padding: 0; border: 0; background: none; color: var(--muted);
+}
+.message-action:hover, .message-action:focus-visible { color: var(--accent); background: var(--mine); }
+.message-action svg {
+  width: 16px; height: 16px; fill: none; stroke: currentColor;
+  stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round;
+}
 #search-messages { margin: 0 0 8px; }
 .unread-marker, .unread-divider { color: var(--accent); font-weight: 600; }
 .unread-divider { border-top: 1px solid var(--accent); margin: 8px 0; padding-top: 4px; }
