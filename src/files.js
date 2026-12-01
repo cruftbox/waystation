@@ -2,6 +2,7 @@
 // validation of attachment fields read from records. The type of a file is
 // decided by its first bytes, never by the name or type a client declares.
 
+import { isCid } from '@atproto/lex-data'
 import { config } from './config.js'
 
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
@@ -62,7 +63,7 @@ export const MAX_DIMENSION = 100000
 // and within maxBytes(mime); otherwise null.
 function blobFromRecord(f, types, maxBytes) {
   if (!f || typeof f !== 'object' || f.$type !== 'blob') return null
-  const cid = f.ref?.$link
+  const cid = isCid(f.ref) ? f.ref.toString() : f.ref?.$link
   const mime = String(f.mimeType ?? '').toLowerCase()
   const size = f.size
   if (typeof cid !== 'string' || !CID_RE.test(cid)) return null

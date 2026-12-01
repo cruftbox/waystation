@@ -250,6 +250,25 @@ test('messageFromRecord accepts a file with empty text, and drops bad files', ()
   assert.equal(messageFromRecord({ text: 'hi', attachment: { file: blobRef('image/svg+xml') } }).attachment, null)
 })
 
+test('image-only messages keep native CID refs for the image and thumbnail', async () => {
+  const { cidForRawBytes } = await import('@atproto/lex-data')
+  const imageCid = await cidForRawBytes(Uint8Array.of(1))
+  const thumbCid = await cidForRawBytes(Uint8Array.of(2))
+  const v = view()
+  v.writers.add(OTHER)
+  v.applyOps(OTHER, [op('1', 'r1', {
+    text: '',
+    createdAt: '2026-01-01T00:00:01Z',
+    attachment: {
+      file: { ...blobRef('image/png'), ref: imageCid },
+      thumb: { ...thumbRef(), ref: thumbCid },
+    },
+  })])
+  assert.equal(v.list().length, 1)
+  assert.equal(v.findFile(OTHER, imageCid.toString())?.thumb, false)
+  assert.equal(v.findFile(OTHER, thumbCid.toString())?.thumb, true)
+})
+
 test('applyOps keeps attachments and findFile checks author and CID', () => {
   const v = view()
   v.writers.add(OTHER)
