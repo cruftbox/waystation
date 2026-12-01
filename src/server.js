@@ -267,8 +267,8 @@ async function requireOwnerScope(session, ws) {
 // ---------- directory ----------
 
 const q = {
-  spaceGet: db.prepare('SELECT uri, owner_did, name FROM space WHERE uri = ?'),
-  spacePut: db.prepare('INSERT OR IGNORE INTO space (uri, owner_did, name, created) VALUES (?, ?, ?, ?)'),
+  spaceGet: db.prepare('SELECT uri, owner_did, name, open_join FROM space WHERE uri = ?'),
+  spacePut: db.prepare('INSERT OR IGNORE INTO space (uri, owner_did, name, created, open_join) VALUES (?, ?, ?, ?, ?)'),
   spacesOwned: db.prepare('SELECT uri, name FROM space WHERE owner_did = ? ORDER BY created'),
   spacesOwnedCount: db.prepare('SELECT COUNT(*) AS n FROM space WHERE owner_did = ?'),
   memberPut: db.prepare('INSERT OR REPLACE INTO space_member (uri, did, handle, added) VALUES (?, ?, ?, ?)'),
@@ -302,6 +302,7 @@ function spaceName(uri) {
 // ---------- space views ----------
 
 const MAX_MEMBERS = 50
+const joiningSpaces = new Set()
 const views = new Map() // `${did} ${uri}` -> SpaceView
 const MAX_VIEWS = 300
 
@@ -563,11 +564,15 @@ async function route(req, res) {
     const body = await readJson(req)
     const name = cleanName(body.name)
     if (!name) throw new HttpError(400, 'NameRequired', 'Give the space a name.')
+    const visibility = body.visibility ?? 'private'
+    if (visibility !== 'private' && visibility !== 'public') {
+      throw new HttpError(400, 'BadVisibility', 'Choose Private or Public.')
+    }
     if (q.spacesOwnedCount.get(did).n >= config.maxSpacesPerOwner) {
       throw new HttpError(429, 'TooManySpaces', `You can host up to ${config.maxSpacesPerOwner} spaces in Waystation.`)
     }
     const uri = await createSpace(session)
-    q.spacePut.run(uri, did, name, Date.now())
+    q.spacePut.run(uri, did, name, Date.now(), Number(visibility === 'public'))
     log('space created', did, uri)
     return send(res, 200, { uri, name, invite: inviteLink(uri, name) })
   }
@@ -581,12 +586,51 @@ async function route(req, res) {
       await view.credential()
     } catch (err) {
       q.openedDel.run(did, space.uri)
+      const room = q.spaceGet.get(space.uri)
+      if (room?.open_join && room.owner_did === space.authority && did !== space.authority
+        && explain(err).code === 'NoAccess' && !['SpaceDeleted', 'SpaceNotFound', 'AppNotAuthorized'].includes(err.error)) {
+        return send(res, 200, { joinRequired: true, uri: space.uri, name: room.name })
+      }
       throw err
     }
     const name = spaceName(space.uri) ?? (cleanName(body.name) || `Space ${space.skey}`)
     q.openedPut.run(did, space.uri, name, Date.now())
     q.openedTrim.run(did, did)
     return send(res, 200, { uri: space.uri, name })
+  }
+
+  if (method === 'POST' && path === '/api/spaces/join') {
+    const body = await readJson(req)
+    const space = spaceFromInput(body.uri)
+    const room = q.spaceGet.get(space.uri)
+    if (!room?.open_join || room.owner_did !== space.authority || did === space.authority) {
+      throw new HttpError(403, 'JoinUnavailable', 'This space does not offer public joining.')
+    }
+    limiter.hit(`join:${did}`, config.manageActionsPerMinute)
+    if (joiningSpaces.has(space.uri)) throw new HttpError(409, 'JoinBusy', 'Someone else is joining. Try again shortly.')
+    joiningSpaces.add(space.uri)
+    try {
+      let owner
+      try {
+        owner = await oauth.restore(space.authority)
+        await requireOwnerScope(owner, { host: true })
+      } catch {
+        throw new HttpError(503, 'JoinUnavailable', 'The host needs to sign in with hosting permissions before new members can join.')
+      }
+      const members = await listMembers(owner, space)
+      const membership = members.find((member) => member.did === did)
+      if (!membership) {
+        if (members.length >= MAX_MEMBERS) throw new HttpError(429, 'TooManyMembers', 'This space has reached its membership limit.')
+        await addMember(owner, space, did)
+      }
+      if (q.spaceGet.get(space.uri)) q.memberPut.run(space.uri, did, null, Date.now())
+      const view = viewFor(session, space)
+      view.cred = null
+      await view.credential()
+      return send(res, 200, { uri: space.uri, name: room.name })
+    } finally {
+      joiningSpaces.delete(space.uri)
+    }
   }
 
   if (method === 'POST' && path === '/api/spaces/forget') {

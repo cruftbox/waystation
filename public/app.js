@@ -221,8 +221,11 @@ $('create-form').addEventListener('submit', async (ev) => {
   ev.preventDefault()
   flash()
   try {
-    const s = await api('/api/spaces', { method: 'POST', body: { name: $('create-name').value } })
-    $('create-name').value = ''
+    const s = await api('/api/spaces', {
+      method: 'POST',
+      body: { name: $('create-name').value, visibility: $('create-visibility').value },
+    })
+    $('create-form').reset()
     await loadSpaces()
     await openSpace(s.uri, s.name)
   } catch (err) { flash(err.message) }
@@ -238,6 +241,22 @@ $('open-form').addEventListener('submit', async (ev) => {
 async function openInvite(invite, name) {
   try {
     const s = await api('/api/spaces/open', { method: 'POST', body: { invite, name } })
+    if (s.joinRequired) {
+      const dialog = $('join-space-dialog')
+      if (dialog.open) return
+      $('join-space-title').textContent = `Join “${s.name}”?`
+      dialog.returnValue = ''
+      dialog.addEventListener('close', async () => {
+        if (dialog.returnValue !== 'join') return
+        try {
+          const joined = await api('/api/spaces/join', { method: 'POST', body: { uri: s.uri } })
+          await loadSpaces()
+          await openSpace(joined.uri, joined.name)
+        } catch (err) { flash(err.message) }
+      }, { once: true })
+      dialog.showModal()
+      return
+    }
     await loadSpaces()
     await openSpace(s.uri, s.name)
   } catch (err) { flash(err.message) }

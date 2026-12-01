@@ -44,6 +44,8 @@ export function openDb(path) {
   // host: the sign-in that created this web session granted manage scope.
   const cols = db.prepare('PRAGMA table_info(web_session)').all().map((c) => c.name)
   if (!cols.includes('host')) db.exec('ALTER TABLE web_session ADD COLUMN host INTEGER NOT NULL DEFAULT 0')
+  const spaceCols = db.prepare('PRAGMA table_info(space)').all().map((c) => c.name)
+  if (!spaceCols.includes('open_join')) db.exec('ALTER TABLE space ADD COLUMN open_join INTEGER NOT NULL DEFAULT 0')
   return db
 }
 

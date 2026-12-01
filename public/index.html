@@ -76,6 +76,11 @@
         <h2>Hosting</h2>
         <ul id="owned" class="spaces"></ul>
         <form id="create-form" hidden>
+          <label for="create-visibility">Who can join?</label>
+          <select id="create-visibility">
+            <option value="private">Private · invitation only</option>
+            <option value="public">Public · anyone with the link</option>
+          </select>
           <input id="create-name" maxlength="80" placeholder="New space name" required>
           <button type="submit">Create</button>
         </form>
@@ -95,6 +100,15 @@
         </form>
       </section>
     </aside>
+
+    <dialog id="join-space-dialog">
+      <form method="dialog">
+        <h2 id="join-space-title">Join public space?</h2>
+        <p>Join to read and post messages.</p>
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="join">Join</button>
+      </form>
+    </dialog>
 
     <section id="chat" hidden>
       <div class="chat-head">
