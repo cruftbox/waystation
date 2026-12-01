@@ -287,7 +287,7 @@ const q = {
   spacesOwnedCount: db.prepare('SELECT COUNT(*) AS n FROM space WHERE owner_did = ?'),
   memberPut: db.prepare('INSERT OR REPLACE INTO space_member (uri, did, handle, added) VALUES (?, ?, ?, ?)'),
   memberDel: db.prepare('DELETE FROM space_member WHERE uri = ? AND did = ?'),
-  spacesMember: db.prepare(`SELECT s.uri, s.name, s.owner_did FROM space_member m JOIN space s ON s.uri = m.uri
+  spacesMember: db.prepare(`SELECT s.uri, s.name, s.owner_did, s.open_join FROM space_member m JOIN space s ON s.uri = m.uri
                             WHERE m.did = ? ORDER BY s.created`),
   openedPut: db.prepare('INSERT OR REPLACE INTO opened_space (did, uri, name, opened) VALUES (?, ?, ?, ?)'),
   openedList: db.prepare(`SELECT o.uri, COALESCE(s.name, o.name) AS name FROM opened_space o
@@ -622,7 +622,9 @@ async function route(req, res) {
       owned: owned.map(({ uri, name, open_join }) => ({
         uri, name, openJoin: Boolean(open_join), invite: inviteLink(uri, name),
       })),
-      member: member.map((m) => ({ uri: m.uri, name: m.name, owner: owners[m.owner_did] })),
+      member: member.map(({ uri, name, owner_did, open_join }) => ({
+        uri, name, owner: owners[owner_did], openJoin: Boolean(open_join),
+      })),
       opened: opened.filter((o) => !seen.has(o.uri)),
     })
   }
