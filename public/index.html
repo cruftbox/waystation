@@ -57,25 +57,6 @@
   <main id="signed-in" hidden>
     <aside id="sidebar">
       <section>
-        <h2>Atmosphere Groups</h2>
-        <form id="group-form" hidden>
-          <label for="group-did">Group DID</label>
-          <input id="group-did" maxlength="2048" placeholder="did:plc:…" required>
-          <button type="submit">Open group</button>
-        </form>
-        <p id="group-hint" class="small" hidden>Sign in with Atmosphere Groups access to open a group.</p>
-        <p id="group-status" class="small" role="status"></p>
-        <ul id="group-rooms" class="spaces"></ul>
-        <form id="group-membership-form" hidden>
-          <label for="group-invite">Invitation URI (optional)</label>
-          <input id="group-invite" placeholder="at:space/…" maxlength="4096">
-          <button type="submit" value="join">Join or request access</button>
-          <button type="submit" value="confirm">Confirm membership</button>
-          <button type="submit" value="leave">Leave group</button>
-        </form>
-        <p id="group-action-status" class="small" role="status"></p>
-      </section>
-      <section>
         <h2>Hosting</h2>
         <ul id="owned" class="spaces"></ul>
         <form id="create-form" hidden>
@@ -101,6 +82,25 @@
           <input id="open-invite" placeholder="Paste an invite link" required>
           <button type="submit">Open</button>
         </form>
+      </section>
+      <section>
+        <h2>Atmosphere Groups</h2>
+        <form id="group-form" hidden>
+          <label for="group-did">Group DID</label>
+          <input id="group-did" maxlength="2048" placeholder="did:plc:…" required>
+          <button type="submit">Open group</button>
+        </form>
+        <p id="group-hint" class="small" hidden>Sign in with Atmosphere Groups access to open a group.</p>
+        <p id="group-status" class="small" role="status"></p>
+        <ul id="group-rooms" class="spaces"></ul>
+        <form id="group-membership-form" hidden>
+          <label for="group-invite">Invitation URI (optional)</label>
+          <input id="group-invite" placeholder="at:space/…" maxlength="4096">
+          <button type="submit" value="join">Join or request access</button>
+          <button type="submit" value="confirm">Confirm membership</button>
+          <button type="submit" value="leave">Leave group</button>
+        </form>
+        <p id="group-action-status" class="small" role="status"></p>
       </section>
     </aside>
 
