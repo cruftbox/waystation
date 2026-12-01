@@ -129,7 +129,12 @@
           <button type="submit">Add</button>
         </form>
         <p class="small">Invite link (share with members you added):</p>
-        <div class="invite"><input id="invite-link" readonly><button id="copy-invite" type="button">Copy</button></div>
+        <div class="invite">
+          <input id="invite-link" readonly>
+          <button id="copy-invite" class="icon-button" type="button" aria-label="Copy invite link" title="Copy invite link">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M15 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></svg>
+          </button>
+        </div>
         <section id="space-blocks" hidden>
           <h3>Blocked from rejoining</h3>
           <ul id="block-list"></ul>
@@ -155,12 +160,16 @@
               <input id="post-file" type="file" aria-label="Attach an image or PDF" accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,.png,.jpg,.jpeg,.gif,.webp,.pdf">
             </label>
             <span id="file-name" class="small" hidden></span>
-            <button id="file-clear" type="button" class="link" hidden>Remove</button>
+            <button id="file-clear" type="button" class="link icon-button" aria-label="Clear attachment" title="Clear attachment" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+            </button>
           </div>
           <div class="post-actions">
             <span id="count" class="small" hidden></span>
             <span id="send-hint" class="small">Enter sends, Shift+Enter adds a line</span>
-            <button id="send" type="submit" disabled>Send</button>
+            <button id="send" class="icon-button" type="submit" aria-label="Send" title="Send" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3.5 10.6 17-7.1-5.9 17-3.4-7.6-7.7-2.3ZM11.2 12.9l9.3-9.4"/></svg>
+            </button>
           </div>
         </div>
         <p id="post-note" class="small" aria-live="polite"></p>

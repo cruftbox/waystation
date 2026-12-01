@@ -952,8 +952,11 @@ function updateComposer() {
   box.style.height = 'auto'
   box.style.height = `${box.scrollHeight + box.offsetHeight - box.clientHeight}px`
   const empty = !box.value.trim() && !$('post-file').files.length
-  $('send').disabled = sending || empty
-  $('send').textContent = sending ? 'Sending…' : 'Send'
+  const send = $('send')
+  const sendLabel = sending ? 'Sending…' : 'Send'
+  send.disabled = sending || empty
+  send.title = sendLabel
+  send.setAttribute('aria-label', sendLabel)
 }
 
 $('post-text').addEventListener('keydown', (ev) => {
