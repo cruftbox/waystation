@@ -29,51 +29,67 @@
     <article class="card page">
       <h2>Short version</h2>
       <p class="notice">
-        Nothing you post in Waystation is private from the operator of this Waystation server
-        or from the people who run the Spaces servers. Do not post personal information,
-        or anything you need to stay private.
+        Waystation chats aren't end-to-end encrypted. The Waystation operator and the people
+        who run the relevant Spaces servers can read chat content. Keep sensitive information
+        out of these chats.
       </p>
 
       <h2>What the operator of this Waystation server can see</h2>
       <p>
-        Your browser talks only to the Waystation server, and the Waystation server makes every
-        Spaces call for you. To do that it holds your OAuth session (tokens and signing key).
-        Sessions are encrypted in Waystation's database, but the key that decrypts them is on
-        the same server. The operator of this Waystation server can therefore read every space
-        that a signed-in user belongs to. Messages and files also pass through the server
-        in plain form on their way to your browser.
+        You sign in with your account provider. After sign-in, your browser connects to
+        Waystation over HTTPS, and Waystation makes the Spaces requests on your behalf.
+        Waystation encrypts your OAuth tokens and signing key before storing them in its
+        database. The key that decrypts that data is on the same server. The operator can read the
+        messages and files that pass through Waystation and use those sessions to access
+        the spaces they authorize.
       </p>
 
       <h2>What Waystation stores</h2>
       <ul>
-        <li>Your signed-in session, encrypted, until you sign out or it expires.</li>
-        <li>A directory of spaces created through Waystation: space names, owners, and the
-          accounts (DID and handle) added as members.</li>
-        <li>The spaces you opened from an invite link, so they stay in your sidebar.</li>
-        <li>A server log with sign-ins, spaces created, members added or removed, and the
-          type and size of each file posted, identified by account and space. The log
-          does not contain message text.</li>
+        <li>Your account DID, browser session information, and encrypted OAuth credentials.
+          Signing out ends that browser's Waystation session. If you still have a live session
+          in another browser or device, Waystation keeps the shared OAuth authorization.</li>
+        <li>The names, owners, short invite codes, and public or private settings of rooms made
+          here. Waystation also keeps the account DIDs of members and blocked accounts, and
+          member handles when available.</li>
+        <li>The rooms you open by link and your last-read position in each room, so Waystation
+          can show them in your sidebar and mark unread messages.</li>
+        <li>Application logs record events such as sign-ins, room creation and deletion,
+          membership changes, and the type and size of uploaded files. The web server also logs
+          IP addresses, requested URLs, referrers, and browser details. Those URLs can include
+          invite codes or room identifiers.</li>
       </ul>
       <p>
-        Messages are not written to Waystation's database. Waystation keeps them in memory while a
-        space is open and reads them again from the Spaces servers when needed.
+        Waystation keeps recent messages in memory and fetches them again from the Spaces
+        servers when needed. A room can stay in memory after you switch away, and Waystation
+        can check previously read rooms for unread messages. The database stores read positions,
+        while message contents stay in memory.
       </p>
       <p>
         Your browser keeps a session cookie and, if you pick one, your theme choice.
+        Waystation also temporarily saves an invite in the browser tab so it can open the
+        room after you sign in.
       </p>
 
       <h2>Who else can read your posts</h2>
       <ul>
-        <li>Everyone who is a member of the space.</li>
+        <li>Accounts with read access to the space. In a Waystation public room, anyone with
+          the invite link can gain that access by joining, unless the host has blocked them.</li>
         <li>The operators of Waystation and the servers that host the space and members' accounts.
           Spaces content is not end-to-end encrypted.</li>
       </ul>
 
       <h2>Permanence</h2>
       <p>
-        Your messages, reactions and files are records in your own account's repository.
-        Waystation has no edit or delete. Being removed from a space does not erase what you
-        posted there, and the space being deleted does not remove members' records.
+        Your messages and reactions are records in your account's Space repository.
+        Attachments are files stored by your account's server and referenced by your messages.
+        You can edit the text of your own messages or delete the messages. Deleting a message
+        can't take back copies someone already saved.
+      </p>
+      <p>
+        Leaving a room or being removed changes your membership. Your records can remain
+        on your account's server. If the host deletes the room, the host's Space repository
+        is deleted. Other members' records can remain on their own servers.
       </p>
 
       <h2>Status</h2>
