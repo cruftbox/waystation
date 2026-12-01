@@ -308,7 +308,15 @@ test('scopes request upload permission and canUpload reads it', () => {
 // ---------- reactions ----------
 
 const { reactionFromRecord, paletteEmoji, REACTION_EMOJI } = await import('../../src/spaces.js')
-const { canReact, canReadGroups, canManageGroupMembership } = await import('../../src/oauth.js')
+const { canReact, canReadGroups, canManageGroupMembership, canDeleteSpace } = await import('../../src/oauth.js')
+
+test('space deletion requires the Waystation host deletion grant', () => {
+  const { member, owner } = scopes()
+  assert.equal(canDeleteSpace(owner), true)
+  assert.equal(canDeleteSpace(member), false)
+  assert.equal(canDeleteSpace(owner.replace('&manage=delete', '')), false)
+  assert.equal(canDeleteSpace('atproto space:org.atgrp.members?manage=delete'), false)
+})
 const { readGroup, changeGroupMembership, validGroupInvite } = await import('../../src/groups.js')
 const MSG = (rkey) => `${SPACE}/${OWNER}/com.example.waystation.message/${rkey}`
 

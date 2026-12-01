@@ -259,6 +259,7 @@ async function openSpace(uri, name) {
   $('messages').replaceChildren(el('li', 'Loading…', 'small empty-state'))
   note()
   $('members').hidden = true
+  $('members-toggle').hidden = true
   $('chat-warning').hidden = true
   for (const b of document.querySelectorAll('#sidebar button.space')) b.classList.remove('active')
   await poll()
@@ -267,10 +268,11 @@ async function openSpace(uri, name) {
 
 async function poll() {
   if (!current) return
-  const uri = current.uri
+  const space = current
+  const { uri } = space
   try {
     const data = await api(`/api/space?${new URLSearchParams({ uri, v: String(current.version) })}`)
-    if (!current || current.uri !== uri) return
+    if (current !== space) return
     current.isOwner = data.isOwner
     $('members-toggle').hidden = !data.isOwner
     if (data.name) $('chat-name').textContent = data.name
@@ -282,17 +284,23 @@ async function poll() {
       renderActive(data.active ?? [])
     }
   } catch (err) {
+    if (current !== space) return
     flash(err.message)
     if (err.code === 'NoAccess') {
-      current = null
-      $('chat').hidden = true
-      $('active').hidden = true
-      $('empty').hidden = false
+      closeSpace()
       loadSpaces().catch(() => {})
       return
     }
   }
   schedulePoll()
+}
+
+function closeSpace() {
+  stopPolling()
+  current = null
+  $('chat').hidden = true
+  $('active').hidden = true
+  $('empty').hidden = false
 }
 
 function schedulePoll() {
@@ -809,6 +817,23 @@ $('copy-invite').addEventListener('click', async () => {
     flash('Invite link copied.')
   } catch {
     $('invite-link').select()
+  }
+})
+
+$('delete-space').addEventListener('click', async () => {
+  const space = current
+  if (!space?.isOwner || !confirm(`Permanently delete “${$('chat-name').textContent}”? Members will lose access.`)) return
+  const button = $('delete-space')
+  button.disabled = true
+  try {
+    await api('/api/space', { method: 'DELETE', body: { uri: space.uri } })
+    if (current?.uri === space.uri) closeSpace()
+    flash('Space deleted.')
+    await loadSpaces()
+  } catch (err) {
+    flash(err.message)
+  } finally {
+    button.disabled = false
   }
 })
 

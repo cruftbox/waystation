@@ -22,7 +22,7 @@ const groupActions = [
 
 export function scopes({ groups = false, groupMembership = false } = {}) {
   const chat = `space:${config.spaceType}?authority=*&collection=${config.messageCollection}&collection=${config.reactionCollection}`
-  const manage = `space:${config.spaceType}?authority=*&manage=create&manage=update`
+  const manage = `space:${config.spaceType}?authority=*&manage=create&manage=update&manage=delete`
   const upload = `blob?${[...FILE_TYPES].sort().map((t) => `accept=${t}`).join('&')}`
   const member = [
     'atproto', chat, upload,
@@ -33,14 +33,18 @@ export function scopes({ groups = false, groupMembership = false } = {}) {
 }
 
 export function canReadGroups(granted) {
-  return hasGroupScopes(granted, groupReads)
+  return hasScopes(granted, groupReads)
 }
 
 export function canManageGroupMembership(granted) {
-  return hasGroupScopes(granted, groupActions)
+  return hasScopes(granted, groupActions)
 }
 
-function hasGroupScopes(granted, expected) {
+export function canDeleteSpace(granted) {
+  return hasScopes(granted, [`space:${config.spaceType}?manage=delete`])
+}
+
+function hasScopes(granted, expected) {
   const tokens = String(granted ?? '').split(/\s+/)
   return expected.every((scope) => {
     const [resource, query] = scope.split('?')

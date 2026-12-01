@@ -531,6 +531,10 @@ export async function listMembers(session, space) {
   return body.members ?? []
 }
 
+export async function deleteSpace(session, space) {
+  await asUser(session, 'com.atproto.space.deleteSpace', { body: { space: space.uri } })
+}
+
 export async function addMember(session, space, did) {
   await asUser(session, 'com.atproto.memberspace.putMembers', {
     body: { space: space.uri, members: [{ did, read: true, write: true }] },

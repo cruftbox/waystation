@@ -7,11 +7,11 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { config, isLoopback } from './config.js'
 import { openDb, makeCipher, purgeExpired } from './db.js'
-import { makeOAuthClient, clientMetadata, scopes, callbackPath, canUpload, canReact, canReadGroups, canManageGroupMembership } from './oauth.js'
+import { makeOAuthClient, clientMetadata, scopes, callbackPath, canUpload, canReact, canReadGroups, canManageGroupMembership, canDeleteSpace } from './oauth.js'
 import { readGroup, changeGroupMembership, validGroupInvite } from './groups.js'
 import { resolveHandle, displayHandle, isDid, sweepCaches } from './identity.js'
 import {
-  SpaceView, XrpcError, parseSpaceUri, postMessage, uploadBlob, addReaction, deleteReaction, paletteEmoji, REACTION_EMOJI, createSpace, listMembers, addMember, removeMember,
+  SpaceView, XrpcError, parseSpaceUri, postMessage, uploadBlob, addReaction, deleteReaction, paletteEmoji, REACTION_EMOJI, createSpace, deleteSpace, listMembers, addMember, removeMember,
 } from './spaces.js'
 import { sniffMime, maxBytesFor, maxFileBytes, cleanFileName, isImage, contentDisposition, THUMB_TYPES, MAX_DIMENSION } from './files.js'
 import { RateLimiter, RateLimitError } from './ratelimit.js'
@@ -292,6 +292,7 @@ function forgetSpace(uri) {
   db.prepare('DELETE FROM space_member WHERE uri = ?').run(uri)
   db.prepare('DELETE FROM opened_space WHERE uri = ?').run(uri)
   db.prepare('DELETE FROM space WHERE uri = ?').run(uri)
+  for (const [key, view] of views) if (view.space.uri === uri) views.delete(key)
 }
 
 function spaceName(uri) {
@@ -591,6 +592,24 @@ async function route(req, res) {
   if (method === 'POST' && path === '/api/spaces/forget') {
     const body = await readJson(req)
     q.openedDel.run(did, String(body.uri ?? ''))
+    return send(res, 200, { ok: true })
+  }
+
+  if (method === 'DELETE' && path === '/api/space') {
+    const body = await readJson(req)
+    const space = spaceFromInput(body.uri)
+    if (space.authority !== did) throw new HttpError(403, 'NotOwner', 'Only the space owner can delete it.')
+    if (!ws.host || !canDeleteSpace(await grantedScope(session))) {
+      throw new HttpError(403, 'NeedOwnerSignIn', 'Sign out and sign in again with “I want to host spaces” checked to grant deletion permission.')
+    }
+    limiter.hit(`manage:${did}`, config.manageActionsPerMinute)
+    try {
+      await deleteSpace(session, space)
+    } catch (err) {
+      if (!(err instanceof XrpcError) || !['SpaceDeleted', 'SpaceNotFound'].includes(err.error)) throw err
+    }
+    forgetSpace(space.uri)
+    log('space deleted', did, space.uri)
     return send(res, 200, { ok: true })
   }
 
