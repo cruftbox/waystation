@@ -46,6 +46,8 @@ export function openDb(path) {
   if (!cols.includes('host')) db.exec('ALTER TABLE web_session ADD COLUMN host INTEGER NOT NULL DEFAULT 0')
   const spaceCols = db.prepare('PRAGMA table_info(space)').all().map((c) => c.name)
   if (!spaceCols.includes('open_join')) db.exec('ALTER TABLE space ADD COLUMN open_join INTEGER NOT NULL DEFAULT 0')
+  if (!spaceCols.includes('invite_code')) db.exec('ALTER TABLE space ADD COLUMN invite_code TEXT')
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS space_invite_code ON space(invite_code)')
   return db
 }
 

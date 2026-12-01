@@ -267,7 +267,9 @@ async function requireOwnerScope(session, ws) {
 // ---------- directory ----------
 
 const q = {
-  spaceGet: db.prepare('SELECT uri, owner_did, name, open_join FROM space WHERE uri = ?'),
+  spaceGet: db.prepare('SELECT uri, owner_did, name, open_join, invite_code FROM space WHERE uri = ?'),
+  spaceByInvite: db.prepare('SELECT uri, name FROM space WHERE invite_code = ?'),
+  setInvite: db.prepare('UPDATE OR IGNORE space SET invite_code = ? WHERE uri = ? AND invite_code IS NULL'),
   spacePut: db.prepare('INSERT OR IGNORE INTO space (uri, owner_did, name, created, open_join) VALUES (?, ?, ?, ?, ?)'),
   spacesOwned: db.prepare('SELECT uri, name FROM space WHERE owner_did = ? ORDER BY created'),
   spacesOwnedCount: db.prepare('SELECT COUNT(*) AS n FROM space WHERE owner_did = ?'),
@@ -346,11 +348,27 @@ function spaceFromInput(input) {
   return space
 }
 
-function inviteLink(uri, name) {
+function longInviteLink(uri, name) {
   const u = new URL(config.publicUrl + '/')
   u.searchParams.set('invite', uri)
   if (name) u.searchParams.set('name', name)
   return u.toString()
+}
+
+function inviteLink(uri, name) {
+  const room = q.spaceGet.get(uri)
+  if (!room) return longInviteLink(uri, name)
+  let code = room.invite_code
+  while (!code) {
+    q.setInvite.run(randomBytes(6).toString('base64url'), uri)
+    code = q.spaceGet.get(uri).invite_code
+  }
+  return `${config.publicUrl}/i/${code}`
+}
+
+function roomFromShortInvite(path) {
+  const code = /^\/i\/([A-Za-z0-9_-]{8})$/.exec(path)?.[1]
+  return code ? q.spaceByInvite.get(code) : undefined
 }
 
 async function withHandles(dids) {
@@ -404,6 +422,12 @@ async function route(req, res) {
   }
 
   if (method === 'GET' && path === '/healthz') return send(res, 200, { ok: true })
+
+  if (method === 'GET' && path.startsWith('/i/')) {
+    const room = roomFromShortInvite(path)
+    if (!room) return send(res, 404, 'This invite link is invalid or the room no longer exists.', 'text/plain; charset=utf-8')
+    return redirect(res, longInviteLink(room.uri, room.name))
+  }
 
   // ----- sign-in -----
 
@@ -579,7 +603,14 @@ async function route(req, res) {
 
   if (method === 'POST' && path === '/api/spaces/open') {
     const body = await readJson(req)
-    const space = spaceFromInput(body.invite)
+    const input = String(body.invite ?? '').trim()
+    const inviteUrl = URL.canParse(input) ? new URL(input) : null
+    let shortRoom
+    if (inviteUrl?.origin === publicOrigin && inviteUrl.pathname.startsWith('/i/')) {
+      shortRoom = roomFromShortInvite(inviteUrl.pathname)
+      if (!shortRoom) throw new HttpError(404, 'InviteNotFound', 'This invite link is invalid or the room no longer exists.')
+    }
+    const space = spaceFromInput(shortRoom?.uri ?? input)
     const view = viewFor(session, space)
     view.cred = null // a fresh credential proves current membership
     try {
@@ -869,7 +900,10 @@ async function route(req, res) {
     if (method === 'GET') {
       const members = (await listMembers(session, space)).filter((m) => m.did !== did)
       const handles = await withHandles(members.map((m) => m.did))
-      return send(res, 200, { members: members.map((m) => ({ did: m.did, handle: handles[m.did] })) })
+      return send(res, 200, {
+        members: members.map((m) => ({ did: m.did, handle: handles[m.did] })),
+        invite: q.spaceGet.get(space.uri) ? inviteLink(space.uri) : null,
+      })
     }
 
     limiter.hit(`manage:${did}`, config.manageActionsPerMinute)

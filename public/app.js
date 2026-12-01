@@ -279,6 +279,7 @@ async function openSpace(uri, name) {
   note()
   $('members').hidden = true
   $('members-toggle').hidden = true
+  $('invite-link').value = ''
   $('chat-warning').hidden = true
   for (const b of document.querySelectorAll('#sidebar button.space')) b.classList.remove('active')
   await poll()
@@ -825,9 +826,11 @@ $('members-toggle').addEventListener('click', async () => {
 })
 
 async function loadMembers() {
-  if (!current) return
+  const space = current
+  if (!space) return
   try {
-    const data = await api(`/api/space/members?${new URLSearchParams({ uri: current.uri })}`)
+    const data = await api(`/api/space/members?${new URLSearchParams({ uri: space.uri })}`)
+    if (current !== space) return
     const list = $('member-list')
     list.replaceChildren(...data.members.map((m) => {
       const li = el('li', m.handle)
@@ -836,7 +839,7 @@ async function loadMembers() {
       rm.addEventListener('click', async () => {
         if (!confirm(`Remove ${m.handle} from this space?`)) return
         try {
-          await api('/api/space/members', { method: 'POST', body: { uri: current.uri, action: 'remove', did: m.did } })
+          await api('/api/space/members', { method: 'POST', body: { uri: space.uri, action: 'remove', did: m.did } })
           await loadMembers()
         } catch (err) { flash(err.message) }
       })
@@ -844,10 +847,14 @@ async function loadMembers() {
       return li
     }))
     if (!data.members.length) list.append(el('li', 'No members yet.', 'small'))
-    const link = new URL('/', window.location.href)
-    link.searchParams.set('invite', current.uri)
-    if (current.name) link.searchParams.set('name', current.name)
-    $('invite-link').value = link.toString()
+    if (data.invite) {
+      $('invite-link').value = data.invite
+    } else {
+      const link = new URL('/', window.location.href)
+      link.searchParams.set('invite', space.uri)
+      if (space.name) link.searchParams.set('name', space.name)
+      $('invite-link').value = link.toString()
+    }
   } catch (err) { flash(err.message) }
 }
 
@@ -864,6 +871,7 @@ $('add-form').addEventListener('submit', async (ev) => {
 })
 
 $('copy-invite').addEventListener('click', async () => {
+  if (!$('invite-link').value) return
   try {
     await navigator.clipboard.writeText($('invite-link').value)
     flash('Invite link copied.')

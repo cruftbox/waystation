@@ -214,11 +214,18 @@ try {
 
   const created = await call(A, '/api/spaces', { method: 'POST', body: { name: 'E2E test room' } })
   check('owner creates a space', created.status === 200 && created.data.uri, created.data.uri ?? JSON.stringify(created.data))
+  const invite = new URL(created.data.invite)
+  const inviteResponse = await fetch(invite, { redirect: 'manual' })
+  const resolvedInvite = new URL(inviteResponse.headers.get('location') ?? '', invite)
+  check('short invite redirects to the existing invite flow',
+    /^\/i\/[A-Za-z0-9_-]{8}$/.test(invite.pathname) && inviteResponse.status === 302
+      && resolvedInvite.searchParams.get('invite') === created.data.uri)
   space = created.data.uri
   if (!space) throw new Error('no space; stopping')
 
   const aList = await call(A, '/api/spaces')
   check('space listed under Hosting', aList.data.owned?.some((s) => s.uri === space))
+  check('room reuses its short invite', aList.data.owned?.some((s) => s.uri === space && s.invite === created.data.invite))
 
   const bEarly = await call(B, '/api/spaces/open', { method: 'POST', body: { invite: created.data.invite } })
   check('non-member cannot open the space by link', bEarly.status === 403, `${bEarly.status} ${bEarly.data.error}`)
