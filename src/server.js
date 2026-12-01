@@ -613,7 +613,7 @@ async function route(req, res) {
   if (method === 'GET' && path === '/api/spaces') {
     // Spaces made outside Waystation are opened by invite link. listSpaces would
     // need an extra read scope over every space type.
-    const owned = q.spacesOwned.all(did).map((r) => ({ uri: r.uri, name: r.name }))
+    const owned = q.spacesOwned.all(did)
     const member = q.spacesMember.all(did).filter((r) => r.owner_did !== did)
     const opened = q.openedList.all(did)
     const owners = await withHandles(member.map((m) => m.owner_did))
