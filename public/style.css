@@ -142,7 +142,7 @@ button.link { background: none; border: none; color: var(--accent); padding: 0; 
 #sidebar #create-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 #create-visibility { grid-column: 1 / -1; }
 #sidebar #group-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-#group-form label { grid-column: 1 / -1; }
+#group-form label { grid-column: 1 / -1; margin-top: 0; }
 #sidebar #group-membership-form { display: grid; }
 #group-membership-form input { min-width: 0; }
 ul.spaces { list-style: none; margin: 0; padding: 0; }
