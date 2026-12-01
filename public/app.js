@@ -138,7 +138,6 @@ async function loadSpaces() {
   if (!data.member.length) member.append(el('li', 'None', 'small'))
   const opened = $('opened')
   opened.replaceChildren(...data.opened.map((s) => spaceItem(s)))
-  if (!data.opened.length) opened.append(el('li', 'None', 'small'))
   return data
 }
 
