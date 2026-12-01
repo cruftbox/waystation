@@ -283,7 +283,7 @@ const q = {
   setInvite: db.prepare('UPDATE OR IGNORE space SET invite_code = ? WHERE uri = ? AND invite_code IS NULL'),
   spacePut: db.prepare('INSERT OR IGNORE INTO space (uri, owner_did, name, created, open_join) VALUES (?, ?, ?, ?, ?)'),
   spaceRename: db.prepare('UPDATE space SET name = ? WHERE uri = ? AND owner_did = ?'),
-  spacesOwned: db.prepare('SELECT uri, name FROM space WHERE owner_did = ? ORDER BY created'),
+  spacesOwned: db.prepare('SELECT uri, name, open_join FROM space WHERE owner_did = ? ORDER BY created'),
   spacesOwnedCount: db.prepare('SELECT COUNT(*) AS n FROM space WHERE owner_did = ?'),
   memberPut: db.prepare('INSERT OR REPLACE INTO space_member (uri, did, handle, added) VALUES (?, ?, ?, ?)'),
   memberDel: db.prepare('DELETE FROM space_member WHERE uri = ? AND did = ?'),
@@ -619,7 +619,9 @@ async function route(req, res) {
     const owners = await withHandles(member.map((m) => m.owner_did))
     const seen = new Set([...owned.map((s) => s.uri), ...member.map((m) => m.uri)])
     return send(res, 200, {
-      owned: owned.map((s) => ({ ...s, invite: inviteLink(s.uri, s.name) })),
+      owned: owned.map(({ uri, name, open_join }) => ({
+        uri, name, openJoin: Boolean(open_join), invite: inviteLink(uri, name),
+      })),
       member: member.map((m) => ({ uri: m.uri, name: m.name, owner: owners[m.owner_did] })),
       opened: opened.filter((o) => !seen.has(o.uri)),
     })

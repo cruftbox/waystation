@@ -112,7 +112,8 @@ $('logout').addEventListener('click', async () => {
 
 function spaceItem(s, sub) {
   const li = el('li')
-  const b = el('button', s.name || 'Unnamed space', 'space')
+  const name = s.name || 'Unnamed space'
+  const b = el('button', s.openJoin ? `${name} (public)` : name, 'space')
   b.type = 'button'
   b.dataset.uri = s.uri
   const marker = el('span', ' · Unread', 'unread-marker')
