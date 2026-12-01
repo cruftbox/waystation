@@ -246,7 +246,7 @@ try {
   check('added member who has not written is not listed as active', Array.isArray(preActive.data.active)
     && !preActive.data.active.some((a) => a.handle === member.handle), JSON.stringify(preActive.data.active))
 
-  const html = '<img src=x onerror=alert(1)> **hi**'
+  const html = '<img src=x onerror=alert(1)> **hi** (https://example.com/page).'
   const t0 = Date.now()
   const pA = await call(A, '/api/space/message', { method: 'POST', body: { uri: space, text: 'Hello from the owner.' } })
   const pB = await call(B, '/api/space/message', { method: 'POST', body: { uri: space, text: `Hello from the member. ${html}` } })
@@ -277,6 +277,10 @@ try {
   const rendered = await A.page.locator('#messages').innerText()
   const imgs = await A.page.locator('#messages img').count()
   check('UI shows messages as plain text', rendered.includes('<img src=x') && imgs === 0)
+  const link = A.page.locator('#messages .text a')
+  check('UI links HTTPS URLs without surrounding punctuation',
+    await link.count() === 1 && await link.textContent() === 'https://example.com/page'
+      && await link.getAttribute('href') === 'https://example.com/page')
   const panel = await waitFor('active panel', async () => {
     const items = await A.page.$$eval('#active-list li', (li) => li.map((x) => x.title))
     return items.includes(owner.handle) && items.includes(member.handle) && items

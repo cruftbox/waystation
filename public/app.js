@@ -358,6 +358,39 @@ function renderActive(active) {
   }))
 }
 
+function renderMessageText(text) {
+  const body = el('div', undefined, 'text')
+  let offset = 0
+  for (const match of text.matchAll(/\bhttps?:\/\/[^\s<>"'`]+/gi)) {
+    let label = match[0]
+    const brackets = [['(', ')'], ['[', ']'], ['{', '}']]
+    const excess = new Map(brackets.map(([open, close]) => [
+      close, label.split(close).length - label.split(open).length,
+    ]))
+    while (label) {
+      const last = label.at(-1)
+      if (/[.,!?;:…]/.test(last)) {
+        label = label.slice(0, -1)
+      } else if (excess.get(last) > 0) {
+        excess.set(last, excess.get(last) - 1)
+        label = label.slice(0, -1)
+      } else {
+        break
+      }
+    }
+    let url
+    try { url = new URL(label) } catch { continue }
+    const link = el('a', label)
+    link.href = url.href
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    body.append(text.slice(offset, match.index), link)
+    offset = match.index + label.length
+  }
+  body.append(text.slice(offset))
+  return body
+}
+
 function renderMessages(messages) {
   const list = $('messages')
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40
@@ -384,7 +417,7 @@ function renderMessages(messages) {
       head.append(el('span', m.author, 'author'), time)
       li.append(head)
     }
-    if (m.text) li.append(el('div', m.text, 'text'))
+    if (m.text) li.append(renderMessageText(m.text))
     if (m.file) li.append(cachedFileElement(m, used))
     li.append(reactionRow(m))
     return li
