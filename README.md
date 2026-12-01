@@ -44,7 +44,7 @@ With a loopback `PUBLIC_URL`, the configured Space type declaration must already
 
 ## Contributors
 
-- Codex
+- Codex helped build and test the Spaces beta features.
 
 ## License
 
