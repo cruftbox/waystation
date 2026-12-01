@@ -619,7 +619,8 @@ async function route(req, res) {
       q.openedDel.run(did, space.uri)
       const room = q.spaceGet.get(space.uri)
       if (room?.open_join && room.owner_did === space.authority && did !== space.authority
-        && explain(err).code === 'NoAccess' && !['SpaceDeleted', 'SpaceNotFound', 'AppNotAuthorized'].includes(err.error)) {
+        && explain(err).code === 'NoAccess' && !['SpaceDeleted', 'AppNotAuthorized'].includes(err.error)) {
+        // A PDS can report SpaceNotFound to a viewer without membership.
         return send(res, 200, { joinRequired: true, uri: space.uri, name: room.name })
       }
       throw err
@@ -697,7 +698,7 @@ async function route(req, res) {
       if (explain(err).code === 'NoAccess') {
         q.openedDel.run(did, space.uri)
         views.delete(`${did} ${space.uri}`)
-        if (err.error === 'SpaceDeleted' || err.error === 'SpaceNotFound') forgetSpace(space.uri)
+        if (err.error === 'SpaceDeleted' || (err.error === 'SpaceNotFound' && space.authority === did)) forgetSpace(space.uri)
       }
       throw err
     }
