@@ -279,6 +279,7 @@ async function openSpace(uri, name) {
   note()
   $('members').hidden = true
   $('members-toggle').hidden = true
+  $('leave-space').hidden = true
   $('invite-link').value = ''
   $('chat-warning').hidden = true
   for (const b of document.querySelectorAll('#sidebar button.space')) b.classList.remove('active')
@@ -295,6 +296,7 @@ async function poll() {
     if (current !== space) return
     current.isOwner = data.isOwner
     $('members-toggle').hidden = !data.isOwner
+    $('leave-space').hidden = !data.canLeave
     if (data.name) $('chat-name').textContent = data.name
     $('chat-warning').textContent = data.warning ?? ''
     $('chat-warning').hidden = !data.warning
@@ -889,6 +891,23 @@ $('delete-space').addEventListener('click', async () => {
     await api('/api/space', { method: 'DELETE', body: { uri: space.uri } })
     if (current?.uri === space.uri) closeSpace()
     flash('Space deleted.')
+    await loadSpaces()
+  } catch (err) {
+    flash(err.message)
+  } finally {
+    button.disabled = false
+  }
+})
+
+$('leave-space').addEventListener('click', async () => {
+  const space = current
+  if (!space || !confirm(`Leave “${$('chat-name').textContent}”?`)) return
+  const button = $('leave-space')
+  button.disabled = true
+  try {
+    await api('/api/spaces/leave', { method: 'POST', body: { uri: space.uri } })
+    if (current?.uri === space.uri) closeSpace()
+    flash('You left the space.')
     await loadSpaces()
   } catch (err) {
     flash(err.message)

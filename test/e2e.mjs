@@ -489,6 +489,18 @@ try {
   const bList2 = await call(B, '/api/spaces')
   check('space no longer under "Member of"', !bList2.data.member?.some((s) => s.uri === space))
 
+  const readded = await call(A, '/api/space/members', {
+    method: 'POST', body: { uri: space, action: 'add', handle: member.handle },
+  })
+  const ownerLeave = await call(A, '/api/spaces/leave', { method: 'POST', body: { uri: space } })
+  check('owner cannot leave their own space', ownerLeave.status === 403 && ownerLeave.data.error === 'OwnerCannotLeave')
+  const left = await call(B, '/api/spaces/leave', { method: 'POST', body: { uri: space, did: A.me.did } })
+  const afterLeave = await call(B, '/api/spaces')
+  const afterLeaveOpen = await call(B, '/api/spaces/open', { method: 'POST', body: { invite: created.data.invite } })
+  check('member leaves the space and loses access', readded.status === 200 && left.status === 200
+    && afterLeave.status === 200 && !afterLeave.data.member?.some((s) => s.uri === space)
+    && !afterLeave.data.opened?.some((s) => s.uri === space) && afterLeaveOpen.status === 403)
+
   // Sign-out is per device: a second sign-in for the same account survives
   // the first one signing out, and its own sign-out then ends it.
   const B2 = await signIn(browser, member, { host: false })

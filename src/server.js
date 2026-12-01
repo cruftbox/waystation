@@ -264,6 +264,16 @@ async function requireOwnerScope(session, ws) {
   }
 }
 
+async function restoreSpaceOwner(space, error, message) {
+  try {
+    const owner = await oauth.restore(space.authority)
+    await requireOwnerScope(owner, { host: true })
+    return owner
+  } catch {
+    throw new HttpError(503, error, message)
+  }
+}
+
 // ---------- directory ----------
 
 const q = {
@@ -304,7 +314,7 @@ function spaceName(uri) {
 // ---------- space views ----------
 
 const MAX_MEMBERS = 50
-const joiningSpaces = new Set()
+const changingMembership = new Set()
 const views = new Map() // `${did} ${uri}` -> SpaceView
 const MAX_VIEWS = 300
 
@@ -639,16 +649,11 @@ async function route(req, res) {
       throw new HttpError(403, 'JoinUnavailable', 'This space does not offer public joining.')
     }
     limiter.hit(`join:${did}`, config.manageActionsPerMinute)
-    if (joiningSpaces.has(space.uri)) throw new HttpError(409, 'JoinBusy', 'Someone else is joining. Try again shortly.')
-    joiningSpaces.add(space.uri)
+    if (changingMembership.has(space.uri)) throw new HttpError(409, 'JoinBusy', 'Membership is being updated. Try again shortly.')
+    changingMembership.add(space.uri)
     try {
-      let owner
-      try {
-        owner = await oauth.restore(space.authority)
-        await requireOwnerScope(owner, { host: true })
-      } catch {
-        throw new HttpError(503, 'JoinUnavailable', 'The host needs to sign in with hosting permissions before new members can join.')
-      }
+      const owner = await restoreSpaceOwner(space, 'JoinUnavailable',
+        'The host needs to sign in with hosting permissions before new members can join.')
       const members = await listMembers(owner, space)
       const membership = members.find((member) => member.did === did)
       if (!membership) {
@@ -661,7 +666,31 @@ async function route(req, res) {
       await view.credential()
       return send(res, 200, { uri: space.uri, name: room.name })
     } finally {
-      joiningSpaces.delete(space.uri)
+      changingMembership.delete(space.uri)
+    }
+  }
+
+  if (method === 'POST' && path === '/api/spaces/leave') {
+    const body = await readJson(req)
+    const space = spaceFromInput(body.uri)
+    const room = q.spaceGet.get(space.uri)
+    if (did === space.authority) throw new HttpError(403, 'OwnerCannotLeave', 'The host can delete this space from Members.')
+    if (room?.owner_did !== space.authority) {
+      throw new HttpError(403, 'LeaveUnavailable', 'This space is managed outside this Waystation instance.')
+    }
+    limiter.hit(`leave:${did}`, config.manageActionsPerMinute)
+    if (changingMembership.has(space.uri)) throw new HttpError(409, 'LeaveBusy', 'Membership is being updated. Try again shortly.')
+    changingMembership.add(space.uri)
+    try {
+      const owner = await restoreSpaceOwner(space, 'LeaveUnavailable',
+        'The host needs to sign in with hosting permissions before members can leave.')
+      await removeMember(owner, space, did)
+      q.memberDel.run(space.uri, did)
+      q.openedDel.run(did, space.uri)
+      views.delete(`${did} ${space.uri}`)
+      return send(res, 200, { ok: true })
+    } finally {
+      changingMembership.delete(space.uri)
     }
   }
 
@@ -708,6 +737,7 @@ async function route(req, res) {
       uri: space.uri,
       name: dir?.name ?? null,
       isOwner: space.authority === did,
+      canLeave: dir?.owner_did === space.authority && space.authority !== did,
       version: view.version,
       warning: view.error ? 'Some messages could not be read; retrying.'
         : view.tooManyWriters ? 'This space has more writers than Waystation shows; some are not displayed.' : null,
